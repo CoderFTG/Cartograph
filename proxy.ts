@@ -1,7 +1,7 @@
 import { clerkMiddleware } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
 
-const PUBLIC_PATH_PREFIXES = ["/sign-in", "/sign-up"];
+const PUBLIC_PATH_PREFIXES = ["/sign-in", "/sign-up", "/preview"];
 
 function isPublicPath(pathname: string): boolean {
   return PUBLIC_PATH_PREFIXES.some(

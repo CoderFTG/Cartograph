@@ -15,13 +15,14 @@ create table public.projects (
   name text not null,
   repo_url text not null,
   default_branch text not null default 'main',
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  unique (id, organization_id)
 );
 
 create table public.analyses (
   id uuid primary key default gen_random_uuid(),
   organization_id text not null references public.organizations(id) on delete cascade,
-  project_id uuid not null references public.projects(id) on delete cascade,
+  project_id uuid not null,
   status text not null check (status in ('queued', 'cloning', 'parsing', 'completed', 'failed')),
   commit_sha text,
   file_count integer not null default 0,
@@ -29,71 +30,97 @@ create table public.analyses (
   error_message text,
   started_at timestamptz,
   completed_at timestamptz,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  unique (id, organization_id),
+  foreign key (project_id, organization_id)
+    references public.projects(id, organization_id) on delete cascade
 );
 
 create table public.files (
   id uuid primary key default gen_random_uuid(),
   organization_id text not null references public.organizations(id) on delete cascade,
-  analysis_id uuid not null references public.analyses(id) on delete cascade,
+  analysis_id uuid not null,
   path text not null,
   language text not null,
   parsed boolean not null default true,
   skip_reason text,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  unique (id, analysis_id, organization_id),
+  foreign key (analysis_id, organization_id)
+    references public.analyses(id, organization_id) on delete cascade
 );
 
 create table public.edges (
   id uuid primary key default gen_random_uuid(),
   organization_id text not null references public.organizations(id) on delete cascade,
-  analysis_id uuid not null references public.analyses(id) on delete cascade,
-  source_file_id uuid not null references public.files(id) on delete cascade,
-  target_file_id uuid references public.files(id) on delete cascade,
+  analysis_id uuid not null,
+  source_file_id uuid not null,
+  target_file_id uuid,
   specifier text not null,
   kind text not null,
   resolved boolean not null default true,
   unresolved_reason text,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  foreign key (analysis_id, organization_id)
+    references public.analyses(id, organization_id) on delete cascade,
+  foreign key (source_file_id, analysis_id, organization_id)
+    references public.files(id, analysis_id, organization_id) on delete cascade,
+  foreign key (target_file_id, analysis_id, organization_id)
+    references public.files(id, analysis_id, organization_id) on delete cascade
 );
 
 create table public.routes (
   id uuid primary key default gen_random_uuid(),
   organization_id text not null references public.organizations(id) on delete cascade,
-  analysis_id uuid not null references public.analyses(id) on delete cascade,
-  file_id uuid not null references public.files(id) on delete cascade,
+  analysis_id uuid not null,
+  file_id uuid not null,
   method text not null,
   path text not null,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  foreign key (analysis_id, organization_id)
+    references public.analyses(id, organization_id) on delete cascade,
+  foreign key (file_id, analysis_id, organization_id)
+    references public.files(id, analysis_id, organization_id) on delete cascade
 );
 
 create table public.explanations (
   id uuid primary key default gen_random_uuid(),
   organization_id text not null references public.organizations(id) on delete cascade,
-  analysis_id uuid not null references public.analyses(id) on delete cascade,
-  file_id uuid not null references public.files(id) on delete cascade,
+  analysis_id uuid not null,
+  file_id uuid not null,
   content_hash text not null,
   summary text not null,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  foreign key (analysis_id, organization_id)
+    references public.analyses(id, organization_id) on delete cascade,
+  foreign key (file_id, analysis_id, organization_id)
+    references public.files(id, analysis_id, organization_id) on delete cascade
 );
 
 create table public.file_roles (
   id uuid primary key default gen_random_uuid(),
   organization_id text not null references public.organizations(id) on delete cascade,
-  analysis_id uuid not null references public.analyses(id) on delete cascade,
-  file_id uuid not null references public.files(id) on delete cascade,
+  analysis_id uuid not null,
+  file_id uuid not null,
   role text not null,
   source text not null,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  foreign key (analysis_id, organization_id)
+    references public.analyses(id, organization_id) on delete cascade,
+  foreign key (file_id, analysis_id, organization_id)
+    references public.files(id, analysis_id, organization_id) on delete cascade
 );
 
 create table public.insights (
   id uuid primary key default gen_random_uuid(),
   organization_id text not null references public.organizations(id) on delete cascade,
-  analysis_id uuid not null references public.analyses(id) on delete cascade,
+  analysis_id uuid not null,
   kind text not null,
   title text not null,
   body text not null,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  foreign key (analysis_id, organization_id)
+    references public.analyses(id, organization_id) on delete cascade
 );
 
 -- Indexes for foreign keys and RLS organization_id predicates
@@ -142,6 +169,32 @@ alter table public.routes enable row level security;
 alter table public.explanations enable row level security;
 alter table public.file_roles enable row level security;
 alter table public.insights enable row level security;
+
+-- Automatically enable RLS on any future table created in public
+create or replace function public.ensure_rls_on_new_public_table()
+returns event_trigger
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $$
+declare
+  obj record;
+begin
+  for obj in
+    select object_identity
+    from pg_event_trigger_ddl_commands()
+    where command_tag in ('CREATE TABLE', 'CREATE TABLE AS', 'SELECT INTO')
+      and schema_name = 'public'
+  loop
+    execute format('alter table %s enable row level security', obj.object_identity);
+  end loop;
+end;
+$$;
+
+create event trigger ensure_rls_on_new_public_table_trigger
+  on ddl_command_end
+  when tag in ('CREATE TABLE', 'CREATE TABLE AS', 'SELECT INTO')
+  execute function public.ensure_rls_on_new_public_table();
 
 -- Organizations policy: visible only when token's active org matches id
 create policy "organizations_select_active_org"

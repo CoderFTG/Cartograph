@@ -9,7 +9,7 @@ interface CliArgs {
   verifyFile?: string;
 }
 
-function parseArgs(argv: string[]): CliArgs {
+function parseArgs(argv: string[]): CliArgs | null {
   let targetDir: string | undefined;
   let outFile: string | undefined;
   let verifyFile: string | undefined;
@@ -17,12 +17,24 @@ function parseArgs(argv: string[]): CliArgs {
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--out" || arg === "-o") {
-      outFile = argv[i + 1];
+      const next = argv[i + 1];
+      if (!next || next.startsWith("-")) {
+        console.error(`Error: ${arg} requires a file path argument.`);
+        process.exitCode = 1;
+        return null;
+      }
+      outFile = next;
       i += 1;
       continue;
     }
     if (arg === "--verify") {
-      verifyFile = argv[i + 1];
+      const next = argv[i + 1];
+      if (!next || next.startsWith("-")) {
+        console.error("Error: --verify requires a file path argument.");
+        process.exitCode = 1;
+        return null;
+      }
+      verifyFile = next;
       i += 1;
       continue;
     }
@@ -49,6 +61,13 @@ function printSummary(result: ParseResult): void {
     `Files:      found=${fileCov.found} parsed=${fileCov.parsed} skipped=${fileCov.skipped} (check: ${fileCov.parsed + fileCov.skipped === fileCov.found ? "OK" : "MISMATCH"})`,
   );
 
+  if (coverage.warnings.length > 0) {
+    console.log("Warnings:");
+    for (const warning of coverage.warnings) {
+      console.log(`  - ${warning}`);
+    }
+  }
+
   const skipEntries = Object.entries(fileCov.skippedByReason);
   if (skipEntries.length > 0) {
     console.log("Skipped files by reason:");
@@ -68,7 +87,7 @@ function printSummary(result: ParseResult): void {
     `Imports:    total=${impCov.total} resolved=${impCov.resolved} external=${impCov.external} excluded=${impCov.excluded} unresolved=${impCov.unresolved}`,
   );
   console.log("By kind:");
-  for (const kind of ["import", "re-export", "dynamic-import"] as const) {
+  for (const kind of ["import", "re-export", "dynamic-import", "require"] as const) {
     const k = impCov.byKind[kind];
     console.log(
       `  - ${kind}: total=${k.total} resolved=${k.resolved} external=${k.external} excluded=${k.excluded} unresolved=${k.unresolved}`,
@@ -121,6 +140,7 @@ function printSummary(result: ParseResult): void {
 
 function main(): void {
   const args = parseArgs(process.argv.slice(2));
+  if (!args) return;
 
   if (args.verifyFile) {
     const loaded = readParseResult(args.verifyFile);

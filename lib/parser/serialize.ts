@@ -1,9 +1,32 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { ParseResult } from "./types";
+import type { EdgeKind, ParseResult } from "./types";
+
+const VALID_EDGE_KINDS: ReadonlySet<string> = new Set<EdgeKind>([
+  "import",
+  "re-export",
+  "dynamic-import",
+  "require",
+]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isNumberRecord(value: unknown): value is Record<string, number> {
+  if (!isRecord(value)) return false;
+  return Object.values(value).every((v) => typeof v === "number");
+}
+
+function isKindCoverageSummary(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  return (
+    typeof value.total === "number" &&
+    typeof value.resolved === "number" &&
+    typeof value.external === "number" &&
+    typeof value.excluded === "number" &&
+    typeof value.unresolved === "number"
+  );
 }
 
 /**
@@ -16,18 +39,87 @@ export function isParseResult(value: unknown): value is ParseResult {
   if (typeof value.rootDir !== "string") return false;
   if (typeof value.parsedAt !== "string") return false;
   if (typeof value.adapter !== "string") return false;
+
   if (!Array.isArray(value.folders)) return false;
+  if (!value.folders.every((f) => typeof f === "string")) return false;
+
   if (!Array.isArray(value.files)) return false;
   if (!Array.isArray(value.edges)) return false;
   if (!isRecord(value.coverage)) return false;
-  if (!isRecord(value.coverage.files)) return false;
-  if (!isRecord(value.coverage.imports)) return false;
 
-  const fileCountCheck =
-    typeof value.coverage.files.found === "number" &&
-    typeof value.coverage.files.parsed === "number" &&
-    typeof value.coverage.files.skipped === "number";
-  if (!fileCountCheck) return false;
+  const { files: covFiles, imports: covImports, warnings } = value.coverage;
+  if (!isRecord(covFiles) || !isRecord(covImports)) return false;
+
+  if (
+    !Array.isArray(warnings) ||
+    !warnings.every((w) => typeof w === "string")
+  ) {
+    return false;
+  }
+
+  if (
+    typeof covFiles.found !== "number" ||
+    typeof covFiles.parsed !== "number" ||
+    typeof covFiles.skipped !== "number" ||
+    !isNumberRecord(covFiles.skippedByReason) ||
+    !Array.isArray(covFiles.skippedExamples) ||
+    !Array.isArray(covFiles.skippedDirectories)
+  ) {
+    return false;
+  }
+
+  for (const ex of covFiles.skippedExamples) {
+    if (
+      !isRecord(ex) ||
+      typeof ex.path !== "string" ||
+      typeof ex.reason !== "string"
+    ) {
+      return false;
+    }
+  }
+
+  for (const dir of covFiles.skippedDirectories) {
+    if (
+      !isRecord(dir) ||
+      typeof dir.path !== "string" ||
+      typeof dir.reason !== "string"
+    ) {
+      return false;
+    }
+  }
+
+  if (
+    typeof covImports.total !== "number" ||
+    typeof covImports.resolved !== "number" ||
+    typeof covImports.external !== "number" ||
+    typeof covImports.excluded !== "number" ||
+    typeof covImports.unresolved !== "number" ||
+    !isRecord(covImports.byKind) ||
+    !isNumberRecord(covImports.externalByReason) ||
+    !isNumberRecord(covImports.excludedByReason) ||
+    !isNumberRecord(covImports.unresolvedByReason) ||
+    !Array.isArray(covImports.unresolvedExamples)
+  ) {
+    return false;
+  }
+
+  for (const kind of VALID_EDGE_KINDS) {
+    if (!isKindCoverageSummary(covImports.byKind[kind])) return false;
+  }
+
+  for (const ex of covImports.unresolvedExamples) {
+    if (
+      !isRecord(ex) ||
+      typeof ex.from !== "string" ||
+      typeof ex.specifier !== "string" ||
+      typeof ex.kind !== "string" ||
+      !VALID_EDGE_KINDS.has(ex.kind) ||
+      typeof ex.reason !== "string" ||
+      typeof ex.line !== "number"
+    ) {
+      return false;
+    }
+  }
 
   for (const file of value.files) {
     if (!isRecord(file)) return false;
@@ -50,9 +142,8 @@ export function isParseResult(value: unknown): value is ParseResult {
     if (
       typeof edge.from !== "string" ||
       typeof edge.to !== "string" ||
-      (edge.kind !== "import" &&
-        edge.kind !== "re-export" &&
-        edge.kind !== "dynamic-import")
+      typeof edge.kind !== "string" ||
+      !VALID_EDGE_KINDS.has(edge.kind)
     ) {
       return false;
     }

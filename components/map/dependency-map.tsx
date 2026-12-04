@@ -67,8 +67,14 @@ function DependencyMapInner({ parseResult }: { parseResult: ParseResult }) {
   );
 
   const highlight = useMemo(
-    () => computeHighlightState(selection, layout.edges),
-    [selection, layout.edges],
+    () =>
+      computeHighlightState(
+        selection,
+        parseResult.edges,
+        folded.fileToNodeId,
+        layout.edges,
+      ),
+    [selection, parseResult.edges, folded.fileToNodeId, layout.edges],
   );
 
   const handleOpenFolder = useCallback(

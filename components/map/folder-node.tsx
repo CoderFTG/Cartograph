@@ -113,6 +113,8 @@ export function FolderNode({ id, data }: NodeProps<FolderMapNode>) {
       </button>
 
       <div
+        tabIndex={data.overflowCount > 0 ? 0 : undefined}
+        aria-label={data.overflowCount > 0 ? `${data.label} files` : undefined}
         onWheel={(e) => {
           if (data.overflowCount <= 0) return;
           e.stopPropagation();
@@ -121,7 +123,19 @@ export function FolderNode({ id, data }: NodeProps<FolderMapNode>) {
             data.onScrollStep(id, step);
           }
         }}
-        className="nowheel flex-1 min-h-0 overflow-hidden py-[3px]"
+        onKeyDown={(e) => {
+          if (data.overflowCount <= 0) return;
+          if (e.key === "ArrowDown" || e.key === "PageDown") {
+            e.preventDefault();
+            e.stopPropagation();
+            data.onScrollStep(id, e.key === "PageDown" ? 5 : 1);
+          } else if (e.key === "ArrowUp" || e.key === "PageUp") {
+            e.preventDefault();
+            e.stopPropagation();
+            data.onScrollStep(id, e.key === "PageUp" ? -5 : -1);
+          }
+        }}
+        className="nowheel flex-1 min-h-0 overflow-hidden py-[3px] focus:outline-none"
       >
         {data.visibleFiles.map((file) => {
           const isRowSelected = data.selectedFilePath === file.path;
@@ -181,7 +195,32 @@ export function FolderNode({ id, data }: NodeProps<FolderMapNode>) {
           <span>
             {windowStart}–{windowEnd} of {data.fileCount}
           </span>
-          <span>scroll</span>
+          <span className="flex items-center gap-1">
+            <button
+              type="button"
+              aria-label="Previous files"
+              disabled={data.scrollOffset <= 0}
+              onClick={(e) => {
+                e.stopPropagation();
+                data.onScrollStep(id, -1);
+              }}
+              className="px-1 rounded hover:bg-border/60 disabled:opacity-30 cursor-pointer disabled:cursor-default"
+            >
+              ↑
+            </button>
+            <button
+              type="button"
+              aria-label="Next files"
+              disabled={windowEnd >= data.fileCount}
+              onClick={(e) => {
+                e.stopPropagation();
+                data.onScrollStep(id, 1);
+              }}
+              className="px-1 rounded hover:bg-border/60 disabled:opacity-30 cursor-pointer disabled:cursor-default"
+            >
+              ↓
+            </button>
+          </span>
         </div>
       ) : null}
     </div>

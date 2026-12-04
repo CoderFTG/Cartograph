@@ -76,8 +76,11 @@ function isDeclarationPath(filePath: string): boolean {
   );
 }
 
-function isBuiltinSpecifier(specifier: string): boolean {
-  if (specifier.startsWith("node:")) return true;
+function isNodePrefixSpecifier(specifier: string): boolean {
+  return specifier.startsWith("node:");
+}
+
+function isBuiltinName(specifier: string): boolean {
   const rootPkg = specifier.split("/")[0];
   return BUILTIN_SET.has(rootPkg) || BUILTIN_SET.has(specifier);
 }
@@ -136,7 +139,45 @@ function isExistingNonCodeAsset(candidateAbsPath: string): boolean {
   }
 }
 
-function createProject(rootDir: string): Project {
+function recoverTsConfigPaths(
+  tsConfigPath: string,
+  rootDir: string,
+): { baseUrl?: string; paths?: ts.MapLike<string[]> } {
+  const readResult = ts.readConfigFile(tsConfigPath, ts.sys.readFile);
+  if (readResult.error || !readResult.config) {
+    return {};
+  }
+
+  const parsed = ts.parseJsonConfigFileContent(
+    readResult.config,
+    ts.sys,
+    rootDir,
+  );
+  if (parsed.options.baseUrl !== undefined || parsed.options.paths !== undefined) {
+    return {
+      baseUrl: parsed.options.baseUrl,
+      paths: parsed.options.paths,
+    };
+  }
+
+  const rawOptions = (
+    readResult.config as { compilerOptions?: Record<string, unknown> }
+  ).compilerOptions;
+  if (!rawOptions || typeof rawOptions !== "object") {
+    return {};
+  }
+
+  const recovered: { baseUrl?: string; paths?: ts.MapLike<string[]> } = {};
+  if (typeof rawOptions.baseUrl === "string") {
+    recovered.baseUrl = path.resolve(rootDir, rawOptions.baseUrl);
+  }
+  if (rawOptions.paths && typeof rawOptions.paths === "object") {
+    recovered.paths = rawOptions.paths as ts.MapLike<string[]>;
+  }
+  return recovered;
+}
+
+function createProject(rootDir: string, warnings: string[]): Project {
   const tsConfigPath = path.join(rootDir, "tsconfig.json");
   if (fs.existsSync(tsConfigPath)) {
     try {
@@ -149,8 +190,19 @@ function createProject(rootDir: string): Project {
         skipLibCheck: true,
       });
       return project;
-    } catch {
-      // Fall back to default compiler options if tsconfig extends an uninstalled package.
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      warnings.push(
+        `Failed to load tsconfig.json (${message}); fell back to default compiler options while preserving baseUrl/paths if readable.`,
+      );
+      const recovered = recoverTsConfigPaths(tsConfigPath, rootDir);
+      return new Project({
+        compilerOptions: {
+          ...DEFAULT_COMPILER_OPTIONS,
+          ...(recovered.baseUrl !== undefined ? { baseUrl: recovered.baseUrl } : {}),
+          ...(recovered.paths !== undefined ? { paths: recovered.paths } : {}),
+        },
+      });
     }
   }
 
@@ -181,7 +233,7 @@ function resolveImportSpecifier(
   parsedByAbsPath: Map<string, WalkedSourceFile>,
   excludedByAbsPath: Set<string>,
 ): ResolutionOutcome {
-  if (isBuiltinSpecifier(specifier)) {
+  if (isNodePrefixSpecifier(specifier)) {
     return { disposition: "external", reason: "external-builtin" };
   }
 
@@ -196,20 +248,23 @@ function resolveImportSpecifier(
     const resolvedFile = resolution.resolvedModule.resolvedFileName;
     const normalized = normalizeLookupPath(resolvedFile);
 
+    const target = parsedByAbsPath.get(normalized);
+    if (target) {
+      return { disposition: "resolved", targetPath: target.path };
+    }
+
     if (
       resolution.resolvedModule.isExternalLibraryImport ||
       normalized.includes("/node_modules/")
     ) {
+      if (isBuiltinName(specifier)) {
+        return { disposition: "external", reason: "external-builtin" };
+      }
       return { disposition: "external", reason: "external-package" };
     }
 
     if (!isInsideRoot(rootDir, resolvedFile)) {
       return { disposition: "external", reason: "outside-repo" };
-    }
-
-    const target = parsedByAbsPath.get(normalized);
-    if (target) {
-      return { disposition: "resolved", targetPath: target.path };
     }
 
     if (isDeclarationPath(resolvedFile)) {
@@ -226,6 +281,10 @@ function resolveImportSpecifier(
     }
 
     return { disposition: "excluded", reason: "excluded-target" };
+  }
+
+  if (isBuiltinName(specifier)) {
+    return { disposition: "external", reason: "external-builtin" };
   }
 
   if (isRelativeOrRootSpecifier(specifier)) {
@@ -281,7 +340,8 @@ export function parseRepository(
     files: walk.sourceFiles.map((f) => f.path),
   });
 
-  const project = createProject(walk.rootDir);
+  const warnings: string[] = [];
+  const project = createProject(walk.rootDir, warnings);
   const compilerOptions = project.getCompilerOptions();
 
   const sourceFileByPath = new Map<string, ReturnType<Project["addSourceFileAtPath"]>>();
@@ -341,6 +401,7 @@ export function parseRepository(
     import: createEmptyKindSummary(),
     "re-export": createEmptyKindSummary(),
     "dynamic-import": createEmptyKindSummary(),
+    require: createEmptyKindSummary(),
   };
   const externalByReason: Record<string, number> = {};
   const excludedByReason: Record<string, number> = {};
@@ -434,11 +495,17 @@ export function parseRepository(
       );
     }
 
-    // 3. Dynamic imports
+    // 3. Dynamic imports and require() calls
     for (const call of sf.getDescendantsOfKind(SyntaxKind.CallExpression)) {
-      if (call.getExpression().getKind() !== SyntaxKind.ImportKeyword) {
+      const expr = call.getExpression();
+      const isDynamicImport = expr.getKind() === SyntaxKind.ImportKeyword;
+      const isRequireCall =
+        Node.isIdentifier(expr) && expr.getText() === "require";
+      if (!isDynamicImport && !isRequireCall) {
         continue;
       }
+
+      const kind: EdgeKind = isDynamicImport ? "dynamic-import" : "require";
       const args = call.getArguments();
       const firstArg = args[0];
       if (
@@ -458,7 +525,7 @@ export function parseRepository(
         recordOutcome(
           walked.path,
           specifier,
-          "dynamic-import",
+          kind,
           call.getStartLineNumber(),
           outcome,
         );
@@ -466,11 +533,37 @@ export function parseRepository(
         recordOutcome(
           walked.path,
           firstArg ? firstArg.getText() : "<empty>",
-          "dynamic-import",
+          kind,
           call.getStartLineNumber(),
           { disposition: "unresolved", reason: "dynamic-non-literal" },
         );
       }
+    }
+
+    // 4. TypeScript import = require("...") declarations
+    for (const decl of sf.getDescendantsOfKind(
+      SyntaxKind.ImportEqualsDeclaration,
+    )) {
+      const modRef = decl.getModuleReference();
+      if (!Node.isExternalModuleReference(modRef)) continue;
+      const expr = modRef.getExpression();
+      if (!expr || !Node.isStringLiteral(expr)) continue;
+      const specifier = expr.getLiteralValue();
+      const outcome = resolveImportSpecifier(
+        specifier,
+        walked.absPath,
+        walk.rootDir,
+        compilerOptions,
+        parsedByAbsPath,
+        excludedByAbsPath,
+      );
+      recordOutcome(
+        walked.path,
+        specifier,
+        "require",
+        decl.getStartLineNumber(),
+        outcome,
+      );
     }
   }
 
@@ -500,23 +593,28 @@ export function parseRepository(
   const totalImports =
     byKind.import.total +
     byKind["re-export"].total +
-    byKind["dynamic-import"].total;
+    byKind["dynamic-import"].total +
+    byKind.require.total;
   const resolvedImports =
     byKind.import.resolved +
     byKind["re-export"].resolved +
-    byKind["dynamic-import"].resolved;
+    byKind["dynamic-import"].resolved +
+    byKind.require.resolved;
   const externalImports =
     byKind.import.external +
     byKind["re-export"].external +
-    byKind["dynamic-import"].external;
+    byKind["dynamic-import"].external +
+    byKind.require.external;
   const excludedImports =
     byKind.import.excluded +
     byKind["re-export"].excluded +
-    byKind["dynamic-import"].excluded;
+    byKind["dynamic-import"].excluded +
+    byKind.require.excluded;
   const unresolvedImports =
     byKind.import.unresolved +
     byKind["re-export"].unresolved +
-    byKind["dynamic-import"].unresolved;
+    byKind["dynamic-import"].unresolved +
+    byKind.require.unresolved;
 
   const coverage: CoverageReport = {
     files: {
@@ -539,6 +637,7 @@ export function parseRepository(
       unresolvedByReason,
       unresolvedExamples,
     },
+    warnings,
   };
 
   return {

@@ -93,6 +93,7 @@ export function walkRepository(inputDir: string): WalkResult {
   if (!rootStat.isDirectory()) {
     throw new Error(`Path is not a directory: ${rootDir}`);
   }
+  const realRootDir = fs.realpathSync(rootDir);
 
   const sourceFiles: WalkedSourceFile[] = [];
   const skippedFiles: SkippedFile[] = [];
@@ -108,10 +109,12 @@ export function walkRepository(inputDir: string): WalkResult {
       const relPath = toPosixPath(path.relative(rootDir, absPath));
 
       if (entry.isSymbolicLink()) {
-        // Avoid symlink cycles or escaping the repository root.
-        let targetStat: fs.Stats | null = null;
+        // Avoid symlink cycles or escaping the repository's real root.
+        let targetStat: fs.Stats;
+        let realTarget: string;
         try {
           targetStat = fs.statSync(absPath);
+          realTarget = fs.realpathSync(absPath);
         } catch {
           filesFound += 1;
           skippedFiles.push({ path: relPath, reason: "read-error" });
@@ -119,6 +122,21 @@ export function walkRepository(inputDir: string): WalkResult {
         }
         if (targetStat.isDirectory()) {
           skippedDirectories.push({ path: relPath, reason: "symlink-directory" });
+          continue;
+        }
+        if (!targetStat.isFile()) {
+          filesFound += 1;
+          skippedFiles.push({ path: relPath, reason: "symlink-non-file" });
+          continue;
+        }
+        const relToRealRoot = path.relative(realRootDir, realTarget);
+        const insideRealRoot =
+          relToRealRoot !== "" &&
+          !relToRealRoot.startsWith("..") &&
+          !path.isAbsolute(relToRealRoot);
+        if (!insideRealRoot) {
+          filesFound += 1;
+          skippedFiles.push({ path: relPath, reason: "symlink-outside-root" });
           continue;
         }
       }

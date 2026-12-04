@@ -1,5 +1,13 @@
 -- Phase 2 seed data: two organizations with distinct projects and analyses
 -- so RLS isolation can be verified across organization switches.
+--
+-- Clerk organization mapping:
+--   1. 'org_3N0IY2l7qF7us0akNrzxxvw3xWA' -> Primary Clerk organization.
+--   2. 'org_seed_secondary_team'       -> Placeholder for a second Clerk
+--      organization. To test switching in the Clerk OrganizationSwitcher UI,
+--      create a second organization in Clerk and replace
+--      'org_seed_secondary_team' below (in organizations, projects, and
+--      analyses) with that Clerk organization's `org_...` ID before seeding.
 
 insert into public.organizations (id, name) values
   ('org_3N0IY2l7qF7us0akNrzxxvw3xWA', 'Tanishq''s Organization'),

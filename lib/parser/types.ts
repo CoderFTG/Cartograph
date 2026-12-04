@@ -1,4 +1,4 @@
-export type EdgeKind = "import" | "re-export" | "dynamic-import";
+export type EdgeKind = "import" | "re-export" | "dynamic-import" | "require";
 
 export interface ParsedFile {
   /** POSIX-normalized path relative to the repository root. */
@@ -32,7 +32,9 @@ export type FileSkipReason =
   | "declaration-file"
   | "unsupported-extension"
   | "read-error"
-  | "excluded-by-adapter";
+  | "excluded-by-adapter"
+  | "symlink-outside-root"
+  | "symlink-non-file";
 
 export type ImportDisposition =
   | "resolved"
@@ -92,6 +94,7 @@ export interface CoverageReport {
     unresolvedByReason: Record<string, number>;
     unresolvedExamples: UnresolvedImportExample[];
   };
+  warnings: string[];
 }
 
 export interface ParseResult {

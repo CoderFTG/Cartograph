@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "rootDir": "C:/Users/tanis/AppData/Local/Temp/hono-sample",
-  "parsedAt": "2026-12-04T13:19:48.856Z",
+  "parsedAt": "2026-12-04T14:43:15.755Z",
   "adapter": "fallback",
   "folders": [
     ".",
@@ -10121,9 +10121,9 @@
       ]
     },
     "imports": {
-      "total": 1434,
+      "total": 1435,
       "resolved": 1190,
-      "external": 228,
+      "external": 229,
       "excluded": 12,
       "unresolved": 4,
       "byKind": {
@@ -10147,11 +10147,18 @@
           "external": 1,
           "excluded": 2,
           "unresolved": 3
+        },
+        "require": {
+          "total": 1,
+          "resolved": 0,
+          "external": 1,
+          "excluded": 0,
+          "unresolved": 0
         }
       },
       "externalByReason": {
         "external-package": 191,
-        "external-builtin": 37
+        "external-builtin": 38
       },
       "excludedByReason": {
         "excluded-target": 9,
@@ -10191,6 +10198,7 @@
           "line": 48
         }
       ]
-    }
+    },
+    "warnings": []
   }
 }

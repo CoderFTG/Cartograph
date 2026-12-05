@@ -7,7 +7,8 @@ import {
   computeFolderDetail,
   computeRepoSummary,
 } from "@/lib/graph/detail";
-import { computeRepoInsights } from "@/lib/graph/insights";
+import { computeRepoInsights, isFrameworkReached } from "@/lib/graph/insights";
+import type { ParsedFile } from "@/lib/parser/types";
 import {
   DEFAULT_WALK_DEPTH,
   walkGraph,
@@ -21,6 +22,7 @@ import {
 } from "./map/map-context";
 
 const RESTING_LIST_LIMIT = 10;
+const FOLDER_FILE_PAGE_SIZE = 50;
 
 function isFileHighlightedFromMap(
   filePath: string,
@@ -126,32 +128,14 @@ function splitFilePath(filePath: string): { dir: string; name: string } {
   };
 }
 
-function describeReachedBy(role: string): string {
-  switch (role) {
-    case "test":
-      return "test file, collected by the test runner";
-    case "entry-point":
-      return "entry point";
-    case "page":
-    case "page-route":
-    case "route":
-    case "api-endpoint":
-    case "server-action":
-    case "controller":
-    case "gateway":
-    case "resolver":
-    case "module-def":
-    case "guard":
-    case "interceptor":
-    case "pipe":
-    case "filter":
-    case "layout":
-    case "middleware":
-    case "config":
-      return "framework convention";
-    default:
-      return "imports only";
+function describeReachedBy(file: ParsedFile): string {
+  if (file.role === "test") {
+    return "test file, collected by the test runner";
   }
+  if (file.role === "entry-point") {
+    return "entry point";
+  }
+  return isFrameworkReached(file) ? "framework convention" : "imports only";
 }
 
 const METHOD_BADGE_CLASS: Record<string, string> = {
@@ -254,6 +238,10 @@ function ExplanationEmptyState() {
 }
 
 export function DetailPane() {
+  const [folderFilePage, setFolderFilePage] = useState({
+    nodeId: "",
+    page: 0,
+  });
   const {
     parseResult,
     folded,
@@ -732,7 +720,7 @@ export function DetailPane() {
               <div className="flex items-baseline gap-2">
                 <dt className="w-24 shrink-0 text-text-muted">Reached by</dt>
                 <dd className="text-text min-w-0 flex-1">
-                  {describeReachedBy(fileDetail.file.role)}
+                  {describeReachedBy(fileDetail.file)}
                 </dd>
               </div>
             </dl>
@@ -915,6 +903,15 @@ export function DetailPane() {
 
   if (folderDetail) {
     const { node, categories, files } = folderDetail;
+    const pageCount = Math.ceil(files.length / FOLDER_FILE_PAGE_SIZE);
+    const page = Math.min(
+      folderFilePage.nodeId === node.id ? folderFilePage.page : 0,
+      Math.max(0, pageCount - 1),
+    );
+    const visibleFiles = files.slice(
+      page * FOLDER_FILE_PAGE_SIZE,
+      (page + 1) * FOLDER_FILE_PAGE_SIZE,
+    );
 
     return (
       <div className="flex flex-col min-h-full">
@@ -986,7 +983,7 @@ export function DetailPane() {
                 </span>
               </div>
               <div className="space-y-0.5">
-                {files.map((file) => (
+                {visibleFiles.map((file) => (
                   <FilePathRow
                     key={file.path}
                     filePath={file.path}
@@ -1001,6 +998,35 @@ export function DetailPane() {
                   />
                 ))}
               </div>
+              {pageCount > 1 ? (
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={page === 0}
+                    onClick={() =>
+                      setFolderFilePage({ nodeId: node.id, page: page - 1 })
+                    }
+                    className="px-2 py-1 rounded font-mono text-[10px] text-text-muted hover:bg-surface-muted hover:text-text disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    Previous
+                  </button>
+                  <span className="font-mono text-[10px] tabular-nums text-text-subtle">
+                    {page * FOLDER_FILE_PAGE_SIZE + 1}–
+                    {Math.min((page + 1) * FOLDER_FILE_PAGE_SIZE, files.length)}{" "}
+                    of {files.length}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={page === pageCount - 1}
+                    onClick={() =>
+                      setFolderFilePage({ nodeId: node.id, page: page + 1 })
+                    }
+                    className="px-2 py-1 rounded font-mono text-[10px] text-text-muted hover:bg-surface-muted hover:text-text disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    Next
+                  </button>
+                </div>
+              ) : null}
             </section>
           </div>
         )}

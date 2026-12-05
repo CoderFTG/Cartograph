@@ -52,11 +52,12 @@ function DependencyMapInner({ parseResult }: { parseResult: ParseResult }) {
   const pendingOpenRefitRef = useRef<{ zoomBeforeOpen: number } | null>(null);
   const prevOpenSizeRef = useRef(openNodeIds.size);
 
-  const localFolded = useMemo(
-    () => foldDirectories(parseResult.files, parseResult.edges),
-    [parseResult.files, parseResult.edges],
+  const folded = useMemo(
+    () =>
+      workspace?.folded ??
+      foldDirectories(parseResult.files, parseResult.edges),
+    [workspace?.folded, parseResult.files, parseResult.edges],
   );
-  const folded = workspace?.folded ?? localFolded;
 
   const fileCountByNodeId = useMemo(() => {
     const map = new Map<string, number>();

@@ -35,7 +35,7 @@ export function getRepoName(rootDir: string): string {
 }
 
 export function computeRepoSummary(parseResult: ParseResult): RepoSummary {
-  const { files, edges, routes, adapter, rootDir } = parseResult;
+  const { files, edges, routes, adapter, rootDir, coverage } = parseResult;
 
   let unidentifiedCount = 0;
   for (const file of files) {
@@ -61,7 +61,7 @@ export function computeRepoSummary(parseResult: ParseResult): RepoSummary {
     repoName: getRepoName(rootDir),
     framework: adapter,
     fileCount: files.length,
-    importCount: edges.length,
+    importCount: coverage.imports.total,
     routeCount: routes.length,
     unidentifiedCount,
     mostDependedOn,

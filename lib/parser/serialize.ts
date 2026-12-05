@@ -45,7 +45,7 @@ export function isParseResult(value: unknown): value is ParseResult {
 
   if (!Array.isArray(value.files)) return false;
   if (!Array.isArray(value.edges)) return false;
-  if (!Array.isArray(value.routes)) return false;
+  if (value.routes !== undefined && !Array.isArray(value.routes)) return false;
   if (!isRecord(value.coverage)) return false;
 
   const { files: covFiles, imports: covImports, warnings } = value.coverage;
@@ -150,14 +150,16 @@ export function isParseResult(value: unknown): value is ParseResult {
     }
   }
 
-  for (const route of value.routes) {
-    if (!isRecord(route)) return false;
-    if (
-      typeof route.method !== "string" ||
-      typeof route.path !== "string" ||
-      typeof route.filePath !== "string"
-    ) {
-      return false;
+  if (Array.isArray(value.routes)) {
+    for (const route of value.routes) {
+      if (!isRecord(route)) return false;
+      if (
+        typeof route.method !== "string" ||
+        typeof route.path !== "string" ||
+        typeof route.filePath !== "string"
+      ) {
+        return false;
+      }
     }
   }
 
@@ -174,6 +176,9 @@ export function readParseResult(filePath: string): ParseResult {
   const absPath = path.resolve(filePath);
   const raw = fs.readFileSync(absPath, "utf8");
   const parsed: unknown = JSON.parse(raw);
+  if (isRecord(parsed) && parsed.routes === undefined) {
+    parsed.routes = [];
+  }
   if (!isParseResult(parsed)) {
     throw new Error(`Invalid ParseResult data file: ${absPath}`);
   }

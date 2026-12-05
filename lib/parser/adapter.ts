@@ -25,6 +25,7 @@ export interface FileClassification {
 export interface RouteExtractionInput {
   path: string;
   sourceFile: SourceFile;
+  rootDir?: string;
 }
 
 export interface FrameworkAdapter {

@@ -10,6 +10,8 @@ import {
 } from "@/app/workspace/actions";
 import {
   IN_PROGRESS_STATUSES,
+  TERMINAL_STATUSES,
+  isAnalysisStale,
   type AnalysisStatus,
   type DashboardAnalysis,
 } from "@/lib/analyses/types";
@@ -68,13 +70,14 @@ function formatTimestamp(iso: string): string {
   if (Number.isNaN(date.getTime())) {
     return iso;
   }
-  return date.toLocaleString("en-US", {
+  return `${date.toLocaleString("en-US", {
     month: "short",
     day: "numeric",
     hour: "2-digit",
     minute: "2-digit",
     hour12: false,
-  });
+    timeZone: "UTC",
+  })} UTC`;
 }
 
 const INITIAL_FORM_STATE: SubmitRepoState = { error: null };
@@ -93,20 +96,43 @@ export function AnalysesDashboard({
   const [liveUpdates, setLiveUpdates] = useState<
     Record<string, Partial<DashboardAnalysis>>
   >({});
+  const [nowMs, setNowMs] = useState<number | null>(null);
   const [formState, formAction, isPending] = useActionState(
     submitRepositoryAction,
     INITIAL_FORM_STATE,
   );
 
   const analyses = initialAnalyses.map((row) => {
+    if (TERMINAL_STATUSES.has(row.status)) {
+      return row;
+    }
     const patch = liveUpdates[row.id];
-    return patch ? { ...row, ...patch } : row;
+    const merged = patch ? { ...row, ...patch } : row;
+    return {
+      ...merged,
+      isStale:
+        nowMs === null
+          ? merged.isStale
+          : isAnalysisStale(merged.status, merged.updatedAt, nowMs),
+    };
   });
 
   const activeIdsKey = analyses
     .filter((a) => IN_PROGRESS_STATUSES.has(a.status))
     .map((a) => a.id)
     .join(",");
+
+  useEffect(() => {
+    if (!activeIdsKey) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 30_000);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [activeIdsKey]);
 
   useEffect(() => {
     if (!hasActiveOrg || !activeIdsKey) {
@@ -124,6 +150,9 @@ export function AnalysesDashboard({
         return;
       }
       await supabase.realtime.setAuth(token);
+      if (cancelled) {
+        return;
+      }
 
       for (const id of activeIds) {
         const channel = supabase
@@ -144,6 +173,7 @@ export function AnalysesDashboard({
                   payload.failed_stage ?? prev[id]?.failedStage ?? null,
                 errorMessage:
                   payload.error_message ?? prev[id]?.errorMessage ?? null,
+                updatedAt: new Date().toISOString(),
                 isStale: false,
               },
             }));

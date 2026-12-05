@@ -1,7 +1,8 @@
 import "server-only";
 import { after } from "next/server";
-import { auth } from "@clerk/nextjs/server";
+import { auth, clerkClient } from "@clerk/nextjs/server";
 import { createClient } from "@supabase/supabase-js";
+import type { AnalysisStatus } from "@/lib/analyses/types";
 import { requireActiveOrganization } from "@/lib/auth/org";
 import { serverEnv } from "@/lib/env/server";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
@@ -13,10 +14,12 @@ export interface StartAnalysisResult {
   existing: boolean;
 }
 
+const PG_UNIQUE_VIOLATION = "23505";
+
 /**
  * Starts an analysis for a public GitHub repository URL in the active organization.
- * If the repository has already been analysed by this organization, returns the
- * existing analysis ID instead of creating a duplicate.
+ * Concurrent submissions for the same repository converge on a single non-failed
+ * analysis row; failed analyses can be retried with a fresh run.
  */
 export async function startAnalysis(
   repoUrl: string,
@@ -55,25 +58,7 @@ export async function startAnalysis(
 
   let projectId = existingProject?.id ?? null;
 
-  if (projectId) {
-    const { data: existingAnalysis, error: analysisLookupError } = await supabase
-      .from("analyses")
-      .select("id")
-      .eq("project_id", projectId)
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle<{ id: string }>();
-
-    if (analysisLookupError) {
-      throw new Error(
-        `Failed looking up existing analysis: ${analysisLookupError.message}`,
-      );
-    }
-
-    if (existingAnalysis) {
-      return { analysisId: existingAnalysis.id, existing: true };
-    }
-  } else {
+  if (!projectId) {
     const { data: createdProject, error: createProjectError } = await supabase
       .from("projects")
       .insert({
@@ -85,13 +70,44 @@ export async function startAnalysis(
       .select("id")
       .single<{ id: string }>();
 
-    if (createProjectError || !createdProject) {
+    if (createProjectError?.code === PG_UNIQUE_VIOLATION) {
+      const { data: winningProject, error: retryLookupError } = await supabase
+        .from("projects")
+        .select("id")
+        .eq("repo_url", normalized.canonicalUrl)
+        .maybeSingle<{ id: string }>();
+
+      if (retryLookupError || !winningProject) {
+        throw new Error(
+          `Failed resolving concurrent project creation: ${retryLookupError?.message ?? "Project not found"}`,
+        );
+      }
+      projectId = winningProject.id;
+    } else if (createProjectError || !createdProject) {
       throw new Error(
         `Failed creating project: ${createProjectError?.message ?? "Unknown error"}`,
       );
+    } else {
+      projectId = createdProject.id;
     }
+  }
 
-    projectId = createdProject.id;
+  const { data: existingAnalysis, error: analysisLookupError } = await supabase
+    .from("analyses")
+    .select("id, status")
+    .eq("project_id", projectId)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle<{ id: string; status: AnalysisStatus }>();
+
+  if (analysisLookupError) {
+    throw new Error(
+      `Failed looking up existing analysis: ${analysisLookupError.message}`,
+    );
+  }
+
+  if (existingAnalysis && existingAnalysis.status !== "failed") {
+    return { analysisId: existingAnalysis.id, existing: true };
   }
 
   const { data: createdAnalysis, error: createAnalysisError } = await supabase
@@ -105,14 +121,34 @@ export async function startAnalysis(
     .select("id")
     .single<{ id: string }>();
 
+  if (createAnalysisError?.code === PG_UNIQUE_VIOLATION) {
+    const { data: winningAnalysis, error: winningLookupError } = await supabase
+      .from("analyses")
+      .select("id")
+      .eq("project_id", projectId)
+      .neq("status", "failed")
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle<{ id: string }>();
+
+    if (winningLookupError || !winningAnalysis) {
+      throw new Error(
+        `Failed resolving concurrent analysis creation: ${winningLookupError?.message ?? "Analysis not found"}`,
+      );
+    }
+    return { analysisId: winningAnalysis.id, existing: true };
+  }
+
   if (createAnalysisError || !createdAnalysis) {
     throw new Error(
       `Failed creating analysis: ${createAnalysisError?.message ?? "Unknown error"}`,
     );
   }
 
-  const { getToken } = await auth();
-  const token = await getToken();
+  const { sessionId } = await auth();
+  if (!sessionId) {
+    throw new Error("No active Clerk session found to run background analysis.");
+  }
   const orgId = org.orgId;
   const analysisId = createdAnalysis.id;
 
@@ -121,7 +157,11 @@ export async function startAnalysis(
       serverEnv.NEXT_PUBLIC_SUPABASE_URL,
       serverEnv.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
       {
-        accessToken: async () => token,
+        accessToken: async () => {
+          const client = await clerkClient();
+          const token = await client.sessions.getToken(sessionId);
+          return token.jwt;
+        },
       },
     );
 

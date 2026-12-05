@@ -209,11 +209,10 @@ function RouteTable({
             return (
               <tr
                 key={`${route.method}:${route.path}:${route.filePath}`}
-                onClick={() => onSelect(route.filePath)}
                 onMouseEnter={() => onHover(route.filePath)}
                 onMouseLeave={() => onHover(null)}
                 title={`${route.method} ${route.path} (${route.filePath})`}
-                className={`cursor-pointer transition-colors ${
+                className={`transition-colors ${
                   highlighted
                     ? "bg-accent/15 text-text"
                     : "hover:bg-surface-muted text-text-muted hover:text-text"
@@ -226,13 +225,19 @@ function RouteTable({
                     {route.method}
                   </span>
                 </td>
-                <td className="px-2 py-1 min-w-0">
-                  <div className="font-mono text-[11px] text-text truncate">
-                    {route.path}
-                  </div>
-                  <div className="font-mono text-[10px] text-text-subtle truncate">
-                    {route.filePath}
-                  </div>
+                <td className="p-0 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => onSelect(route.filePath)}
+                    className="w-full px-2 py-1 text-left cursor-pointer focus:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
+                  >
+                    <div className="font-mono text-[11px] text-text truncate">
+                      {route.path}
+                    </div>
+                    <div className="font-mono text-[10px] text-text-subtle truncate">
+                      {route.filePath}
+                    </div>
+                  </button>
                 </td>
               </tr>
             );

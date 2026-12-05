@@ -1,10 +1,13 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { Readable } from "node:stream";
+import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import * as tar from "tar";
+
+const MAX_ARCHIVE_BYTES = 100 * 1024 * 1024;
+const MAX_EXTRACTED_BYTES = 250 * 1024 * 1024;
 
 export interface NormalizedGitHubRepo {
   owner: string;
@@ -229,23 +232,61 @@ export async function fetchGitHubArchive(
       );
     }
 
+    const contentLengthHeader = res.headers.get("content-length");
+    if (contentLengthHeader) {
+      const declaredBytes = Number(contentLengthHeader);
+      if (Number.isFinite(declaredBytes) && declaredBytes > MAX_ARCHIVE_BYTES) {
+        throw new Error(
+          `Repository archive exceeds the ${Math.round(MAX_ARCHIVE_BYTES / (1024 * 1024))} MB download limit.`,
+        );
+      }
+    }
+
+    let downloadedBytes = 0;
+    const downloadLimiter = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        downloadedBytes += chunk.length;
+        if (downloadedBytes > MAX_ARCHIVE_BYTES) {
+          callback(
+            new Error(
+              `Repository archive exceeds the ${Math.round(MAX_ARCHIVE_BYTES / (1024 * 1024))} MB download limit.`,
+            ),
+          );
+          return;
+        }
+        callback(null, chunk);
+      },
+    });
+
     const fileHandle = await fs.open(archivePath, "w");
     try {
       const nodeStream = Readable.fromWeb(
         res.body as unknown as WebReadableStream<Uint8Array>,
       );
-      await pipeline(nodeStream, fileHandle.createWriteStream());
+      await pipeline(nodeStream, downloadLimiter, fileHandle.createWriteStream());
     } finally {
       await fileHandle.close();
     }
 
     // Extract regular files and directories only; skipping symlinks avoids
     // Windows privilege errors and keeps the extracted tree self-contained.
+    let extractedBytes = 0;
     await tar.x({
       file: archivePath,
       cwd: repoDir,
       strip: 1,
       preservePaths: false,
+      strict: true,
+      onReadEntry: (entry) => {
+        if (entry.type === "File") {
+          extractedBytes += entry.size;
+          if (extractedBytes > MAX_EXTRACTED_BYTES) {
+            throw new Error(
+              `Extracted repository exceeds the ${Math.round(MAX_EXTRACTED_BYTES / (1024 * 1024))} MB size limit.`,
+            );
+          }
+        }
+      },
       filter: (_entryPath, entry) => {
         if ("type" in entry) {
           return entry.type === "File" || entry.type === "Directory";

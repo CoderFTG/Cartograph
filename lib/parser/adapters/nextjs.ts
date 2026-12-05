@@ -1,4 +1,5 @@
-import { Node, type SourceFile } from "ts-morph";
+import path from "node:path";
+import { Node, SyntaxKind, type SourceFile } from "ts-morph";
 import type {
   AdapterContext,
   FileClassification,
@@ -94,6 +95,10 @@ function buildAppRouterPattern(rawDir: string | undefined): string | null {
     if (seg.startsWith("@")) {
       return null;
     }
+    // Private folders (_components, _lib) are not routable segments.
+    if (seg.startsWith("_")) {
+      return null;
+    }
     // Route groups like (marketing) are omitted from the URL path.
     if (seg.startsWith("(") && seg.endsWith(")")) {
       continue;
@@ -104,6 +109,75 @@ function buildAppRouterPattern(rawDir: string | undefined): string | null {
   return urlSegments.length === 0 ? "/" : `/${urlSegments.join("/")}`;
 }
 
+function normalizeBasePath(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, "");
+  if (!trimmed || trimmed === "/") return "";
+  return trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+}
+
+function applyBasePath(basePath: string, pattern: string): string {
+  if (!basePath) return pattern;
+  if (pattern === "/") return basePath;
+  return `${basePath}${pattern}`;
+}
+
+const NEXT_CONFIG_CANDIDATES = [
+  "next.config.ts",
+  "next.config.mts",
+  "next.config.js",
+  "next.config.mjs",
+  "next.config.cjs",
+];
+
+function extractNextBasePath(
+  sourceFile: SourceFile,
+  rootDir: string | undefined,
+): { ok: true; basePath: string } | { ok: false } {
+  const project = sourceFile.getProject();
+  let configFile: SourceFile | undefined;
+
+  if (rootDir) {
+    for (const candidate of NEXT_CONFIG_CANDIDATES) {
+      configFile = project.getSourceFile(
+        path.join(/*turbopackIgnore: true*/ rootDir, candidate),
+      );
+      if (configFile) break;
+    }
+  } else {
+    configFile = project
+      .getSourceFiles()
+      .find((sf) => NEXT_CONFIG_PATTERN.test(sf.getFilePath()));
+  }
+
+  if (!configFile) {
+    return { ok: true, basePath: "" };
+  }
+
+  const basePathAssignments = configFile
+    .getDescendantsOfKind(SyntaxKind.PropertyAssignment)
+    .filter((prop) => prop.getName() === "basePath");
+  const basePathShorthands = configFile
+    .getDescendantsOfKind(SyntaxKind.ShorthandPropertyAssignment)
+    .filter((prop) => prop.getName() === "basePath");
+
+  if (basePathShorthands.length > 0 || basePathAssignments.length > 1) {
+    return { ok: false };
+  }
+
+  if (basePathAssignments.length === 0) {
+    return { ok: true, basePath: "" };
+  }
+
+  const init = basePathAssignments[0].getInitializer();
+  if (
+    init &&
+    (Node.isStringLiteral(init) || Node.isNoSubstitutionTemplateLiteral(init))
+  ) {
+    return { ok: true, basePath: normalizeBasePath(init.getLiteralValue()) };
+  }
+
+  return { ok: false };
+}
 function buildPagesRouterPattern(rawPath: string): string {
   const segments = rawPath.split("/").filter(Boolean);
   if (segments.length > 0 && segments[segments.length - 1] === "index") {
@@ -183,24 +257,41 @@ export const nextjsAdapter: FrameworkAdapter = {
     return { role: "module", isEntryPoint: false };
   },
 
-  extractRoutes({ path: filePath, sourceFile }: RouteExtractionInput): ParsedRoute[] {
+  extractRoutes({
+    path: filePath,
+    sourceFile,
+    rootDir,
+  }: RouteExtractionInput): ParsedRoute[] {
+    if (isTestPath(filePath)) {
+      return [];
+    }
+
+    const basePathResult = extractNextBasePath(sourceFile, rootDir);
+    if (!basePathResult.ok) {
+      return [];
+    }
+    const { basePath } = basePathResult;
+
     const appPageMatch = APP_PAGE_PATTERN.exec(filePath);
     if (appPageMatch) {
       const pattern = buildAppRouterPattern(appPageMatch[1]);
       if (!pattern) return [];
-      return [{ method: "GET", path: pattern, filePath }];
+      return [
+        { method: "GET", path: applyBasePath(basePath, pattern), filePath },
+      ];
     }
 
     const appRouteMatch = APP_ROUTE_PATTERN.exec(filePath);
     if (appRouteMatch) {
       const pattern = buildAppRouterPattern(appRouteMatch[1]);
       if (!pattern) return [];
+      const fullPattern = applyBasePath(basePath, pattern);
 
       const exported = sourceFile.getExportedDeclarations();
       const routes: ParsedRoute[] = [];
       for (const method of HTTP_METHODS) {
         if (exported.has(method)) {
-          routes.push({ method, path: pattern, filePath });
+          routes.push({ method, path: fullPattern, filePath });
         }
       }
       return routes;
@@ -214,7 +305,9 @@ export const nextjsAdapter: FrameworkAdapter = {
     const pagesMatch = PAGES_PAGE_PATTERN.exec(filePath);
     if (pagesMatch) {
       const pattern = buildPagesRouterPattern(pagesMatch[1]);
-      return [{ method: "GET", path: pattern, filePath }];
+      return [
+        { method: "GET", path: applyBasePath(basePath, pattern), filePath },
+      ];
     }
 
     return [];

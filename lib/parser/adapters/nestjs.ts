@@ -1,6 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
-import { Node, type Decorator } from "ts-morph";
+import {
+  Node,
+  type ClassDeclaration,
+  type Decorator,
+  type PropertyAssignment,
+} from "ts-morph";
 import type {
   AdapterContext,
   FileClassification,
@@ -84,15 +89,36 @@ function extractControllerPaths(decorator: Decorator): string[] | null {
   }
 
   if (Node.isObjectLiteralExpression(first)) {
-    const pathProp = first.getProperty("path");
-    if (!pathProp) {
+    const props = first.getProperties();
+    let lastSpreadIdx = -1;
+    let pathIdx = -1;
+    let pathProp: PropertyAssignment | undefined;
+
+    props.forEach((prop, idx) => {
+      if (Node.isSpreadAssignment(prop)) {
+        lastSpreadIdx = idx;
+      } else if (Node.isPropertyAssignment(prop) && prop.getName() === "path") {
+        pathIdx = idx;
+        pathProp = prop;
+      } else if (
+        Node.isShorthandPropertyAssignment(prop) &&
+        prop.getName() === "path"
+      ) {
+        pathIdx = idx;
+      }
+    });
+
+    if (lastSpreadIdx !== -1 && (pathIdx === -1 || lastSpreadIdx > pathIdx)) {
+      return null;
+    }
+    if (pathIdx === -1) {
       return [""];
     }
-    if (Node.isPropertyAssignment(pathProp)) {
-      const init = pathProp.getInitializer();
-      return init ? extractStringLiterals(init) : null;
+    if (!pathProp) {
+      return null;
     }
-    return null;
+    const init = pathProp.getInitializer();
+    return init ? extractStringLiterals(init) : null;
   }
 
   return null;
@@ -167,26 +193,40 @@ export const nestjsAdapter: FrameworkAdapter = {
         continue;
       }
 
-      for (const methodDecl of cls.getMethods()) {
-        for (const decorator of methodDecl.getDecorators()) {
-          const httpMethod = HTTP_DECORATOR_MAP[decorator.getName()];
-          if (!httpMethod) continue;
+      const seenMethods = new Set<string>();
+      const visitedClasses = new Set<ClassDeclaration>();
+      let current: ClassDeclaration | undefined = cls;
 
-          const methodPaths = extractMethodPaths(decorator);
-          if (methodPaths === null) {
+      while (current && !visitedClasses.has(current)) {
+        visitedClasses.add(current);
+        for (const methodDecl of current.getMethods()) {
+          const methodName = methodDecl.getName();
+          if (seenMethods.has(methodName)) {
             continue;
           }
+          seenMethods.add(methodName);
 
-          for (const prefix of controllerPaths) {
-            for (const sub of methodPaths) {
-              routes.push({
-                method: httpMethod,
-                path: joinRouteSegments(prefix, sub),
-                filePath,
-              });
+          for (const decorator of methodDecl.getDecorators()) {
+            const httpMethod = HTTP_DECORATOR_MAP[decorator.getName()];
+            if (!httpMethod) continue;
+
+            const methodPaths = extractMethodPaths(decorator);
+            if (methodPaths === null) {
+              continue;
+            }
+
+            for (const prefix of controllerPaths) {
+              for (const sub of methodPaths) {
+                routes.push({
+                  method: httpMethod,
+                  path: joinRouteSegments(prefix, sub),
+                  filePath,
+                });
+              }
             }
           }
         }
+        current = current.getBaseClass();
       }
     }
 

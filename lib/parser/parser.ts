@@ -577,7 +577,11 @@ export function parseRepository(
       const sf = sourceFileByPath.get(walked.path);
       if (!sf) continue;
       rawRoutes.push(
-        ...adapter.extractRoutes({ path: walked.path, sourceFile: sf }),
+        ...adapter.extractRoutes({
+          path: walked.path,
+          sourceFile: sf,
+          rootDir: walk.rootDir,
+        }),
       );
     }
   }

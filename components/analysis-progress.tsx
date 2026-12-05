@@ -6,6 +6,8 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   IN_PROGRESS_STATUSES,
+  TERMINAL_STATUSES,
+  isAnalysisStale,
   type AnalysisDetail,
   type AnalysisStatus,
 } from "@/lib/analyses/types";
@@ -37,9 +39,13 @@ export function AnalysisProgress({
     stageMessage: string;
     failedStage: string | null;
     errorMessage: string | null;
+    updatedAt: string;
   } | null>(null);
+  const [nowMs, setNowMs] = useState<number | null>(null);
 
-  const status = liveUpdate?.status ?? initialAnalysis.status;
+  const status = TERMINAL_STATUSES.has(initialAnalysis.status)
+    ? initialAnalysis.status
+    : (liveUpdate?.status ?? initialAnalysis.status);
   const stageMessage =
     liveUpdate?.stageMessage ??
     initialAnalysis.stageMessage ??
@@ -50,10 +56,28 @@ export function AnalysisProgress({
     liveUpdate !== null
       ? liveUpdate.errorMessage
       : initialAnalysis.errorMessage;
-  const isStale = liveUpdate !== null ? false : initialAnalysis.isStale;
+  const lastUpdatedAt = liveUpdate?.updatedAt ?? initialAnalysis.updatedAt;
+  const isStale =
+    nowMs === null
+      ? liveUpdate !== null
+        ? false
+        : initialAnalysis.isStale
+      : isAnalysisStale(status, lastUpdatedAt, nowMs);
 
   useEffect(() => {
     if (!IN_PROGRESS_STATUSES.has(status)) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 30_000);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [status]);
+
+  useEffect(() => {
+    if (!IN_PROGRESS_STATUSES.has(initialAnalysis.status)) {
       return;
     }
 
@@ -67,6 +91,9 @@ export function AnalysisProgress({
         return;
       }
       await supabase.realtime.setAuth(token);
+      if (cancelled) {
+        return;
+      }
 
       channel = supabase
         .channel(`analysis:${initialAnalysis.id}`, {
@@ -86,13 +113,61 @@ export function AnalysisProgress({
               "Working…",
             failedStage: payload.failed_stage ?? null,
             errorMessage: payload.error_message ?? null,
+            updatedAt: new Date().toISOString(),
           });
 
           if (payload.stage === "completed") {
             router.refresh();
           }
         })
-        .subscribe();
+        .subscribe(async (subStatus) => {
+          if (subStatus !== "SUBSCRIBED" || cancelled) {
+            return;
+          }
+
+          const { data } = await supabase
+            .from("analyses")
+            .select(
+              "status, stage_message, failed_stage, error_message, updated_at",
+            )
+            .eq("id", initialAnalysis.id)
+            .maybeSingle<{
+              status: AnalysisStatus;
+              stage_message: string | null;
+              failed_stage: string | null;
+              error_message: string | null;
+              updated_at: string;
+            }>();
+
+          if (cancelled || !data) {
+            return;
+          }
+
+          setLiveUpdate((prev) => {
+            const prevUpdated = prev?.updatedAt ?? initialAnalysis.updatedAt;
+            if (
+              TERMINAL_STATUSES.has(data.status) ||
+              new Date(data.updated_at).getTime() >=
+                new Date(prevUpdated).getTime()
+            ) {
+              return {
+                status: data.status,
+                stageMessage:
+                  data.stage_message ??
+                  initialAnalysis.stageMessage ??
+                  "Working…",
+                failedStage: data.failed_stage,
+                errorMessage: data.error_message,
+                updatedAt: data.updated_at,
+              };
+            }
+            return prev;
+          });
+
+          if (data.status === "completed") {
+            router.refresh();
+          }
+        });
     })();
 
     return () => {
@@ -105,8 +180,9 @@ export function AnalysisProgress({
     getToken,
     initialAnalysis.id,
     initialAnalysis.stageMessage,
+    initialAnalysis.status,
+    initialAnalysis.updatedAt,
     router,
-    status,
   ]);
 
   const activeIndex = PIPELINE_STAGES.findIndex((s) => s.key === status);

@@ -10,6 +10,9 @@ import type {
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import {
   IN_PROGRESS_STATUSES,
+  STALE_RUN_THRESHOLD_MS,
+  isAnalysisInProgress,
+  isAnalysisStale,
   type AnalysisDetail,
   type AnalysisStatus,
   type DashboardAnalysis,
@@ -17,32 +20,13 @@ import {
 
 export {
   IN_PROGRESS_STATUSES,
+  STALE_RUN_THRESHOLD_MS,
+  isAnalysisInProgress,
+  isAnalysisStale,
   type AnalysisDetail,
   type AnalysisStatus,
   type DashboardAnalysis,
 };
-
-/** Unfinished runs with no update for 5 minutes are surfaced as stale. */
-export const STALE_RUN_THRESHOLD_MS = 5 * 60 * 1000;
-
-export function isAnalysisInProgress(status: AnalysisStatus): boolean {
-  return IN_PROGRESS_STATUSES.has(status);
-}
-
-export function isAnalysisStale(
-  status: AnalysisStatus,
-  updatedAt: string,
-  nowMs: number = Date.now(),
-): boolean {
-  if (!isAnalysisInProgress(status)) {
-    return false;
-  }
-  const updatedMs = new Date(updatedAt).getTime();
-  if (Number.isNaN(updatedMs)) {
-    return false;
-  }
-  return nowMs - updatedMs > STALE_RUN_THRESHOLD_MS;
-}
 
 export interface DashboardAnalysesResult {
   analyses: DashboardAnalysis[];
@@ -267,6 +251,33 @@ const EMPTY_COVERAGE: CoverageReport = {
   warnings: [],
 };
 
+const QUERY_PAGE_SIZE = 1000;
+
+async function fetchAllAnalysisRows<T>(
+  label: string,
+  fetchPage: (
+    from: number,
+    to: number,
+  ) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
+): Promise<T[]> {
+  const rows: T[] = [];
+  let from = 0;
+
+  while (true) {
+    const to = from + QUERY_PAGE_SIZE - 1;
+    const { data, error } = await fetchPage(from, to);
+    if (error) {
+      throw new Error(`Failed loading ${label}: ${error.message}`);
+    }
+    const page = data ?? [];
+    rows.push(...page);
+    if (page.length < QUERY_PAGE_SIZE) {
+      return rows;
+    }
+    from += QUERY_PAGE_SIZE;
+  }
+}
+
 /**
  * Reconstructs a `ParseResult` from stored Postgres rows for a completed analysis.
  */
@@ -275,60 +286,59 @@ export async function getAnalysisParseResult(
 ): Promise<ParseResult> {
   const supabase = createServerSupabaseClient();
 
-  const [filesRes, rolesRes, edgesRes, routesRes] = await Promise.all([
-    supabase
-      .from("files")
-      .select(
-        "id, path, folder, extension, line_count, content_hash, fan_in, fan_out",
-      )
-      .eq("analysis_id", analysis.id)
-      .order("path", { ascending: true })
-      .limit(10000)
-      .returns<RawFileRow[]>(),
-    supabase
-      .from("file_roles")
-      .select("file_id, role")
-      .eq("analysis_id", analysis.id)
-      .limit(10000)
-      .returns<RawFileRoleRow[]>(),
-    supabase
-      .from("edges")
-      .select("source_file_id, target_file_id, kind, resolved")
-      .eq("analysis_id", analysis.id)
-      .eq("resolved", true)
-      .limit(50000)
-      .returns<RawEdgeRow[]>(),
-    supabase
-      .from("routes")
-      .select("file_id, method, path")
-      .eq("analysis_id", analysis.id)
-      .order("path", { ascending: true })
-      .limit(10000)
-      .returns<RawRouteRow[]>(),
+  const [fileRows, roleRows, edgeRows, routeRows] = await Promise.all([
+    fetchAllAnalysisRows<RawFileRow>("files", (from, to) =>
+      supabase
+        .from("files")
+        .select(
+          "id, path, folder, extension, line_count, content_hash, fan_in, fan_out",
+        )
+        .eq("analysis_id", analysis.id)
+        .order("path", { ascending: true })
+        .order("id", { ascending: true })
+        .range(from, to)
+        .returns<RawFileRow[]>(),
+    ),
+    fetchAllAnalysisRows<RawFileRoleRow>("file roles", (from, to) =>
+      supabase
+        .from("file_roles")
+        .select("file_id, role")
+        .eq("analysis_id", analysis.id)
+        .order("id", { ascending: true })
+        .range(from, to)
+        .returns<RawFileRoleRow[]>(),
+    ),
+    fetchAllAnalysisRows<RawEdgeRow>("edges", (from, to) =>
+      supabase
+        .from("edges")
+        .select("source_file_id, target_file_id, kind, resolved")
+        .eq("analysis_id", analysis.id)
+        .eq("resolved", true)
+        .order("id", { ascending: true })
+        .range(from, to)
+        .returns<RawEdgeRow[]>(),
+    ),
+    fetchAllAnalysisRows<RawRouteRow>("routes", (from, to) =>
+      supabase
+        .from("routes")
+        .select("file_id, method, path")
+        .eq("analysis_id", analysis.id)
+        .order("path", { ascending: true })
+        .order("id", { ascending: true })
+        .range(from, to)
+        .returns<RawRouteRow[]>(),
+    ),
   ]);
 
-  if (filesRes.error) {
-    throw new Error(`Failed loading files: ${filesRes.error.message}`);
-  }
-  if (rolesRes.error) {
-    throw new Error(`Failed loading file roles: ${rolesRes.error.message}`);
-  }
-  if (edgesRes.error) {
-    throw new Error(`Failed loading edges: ${edgesRes.error.message}`);
-  }
-  if (routesRes.error) {
-    throw new Error(`Failed loading routes: ${routesRes.error.message}`);
-  }
-
   const roleByFileId = new Map<string, string>();
-  for (const r of rolesRes.data ?? []) {
+  for (const r of roleRows) {
     roleByFileId.set(r.file_id, r.role);
   }
 
   const pathByFileId = new Map<string, string>();
   const folderSet = new Set<string>();
 
-  const files: ParsedFile[] = (filesRes.data ?? []).map((row) => {
+  const files: ParsedFile[] = fileRows.map((row) => {
     pathByFileId.set(row.id, row.path);
     folderSet.add(row.folder);
     return {
@@ -344,7 +354,7 @@ export async function getAnalysisParseResult(
   });
 
   const edges: ParsedEdge[] = [];
-  for (const row of edgesRes.data ?? []) {
+  for (const row of edgeRows) {
     if (!row.target_file_id) {
       continue;
     }
@@ -357,7 +367,7 @@ export async function getAnalysisParseResult(
   }
 
   const routes: ParsedRoute[] = [];
-  for (const row of routesRes.data ?? []) {
+  for (const row of routeRows) {
     const filePath = pathByFileId.get(row.file_id);
     if (!filePath) {
       continue;

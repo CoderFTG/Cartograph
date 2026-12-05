@@ -67,24 +67,11 @@ const FRAMEWORK_REACHED_ROLES = new Set([
   "default",
 ]);
 
-const FRAMEWORK_REACHED_PATH_PATTERNS: RegExp[] = [
-  /(^|\/)(page|route|layout|loading|error|not-found|global-error|template|default|middleware|proxy)\.[cm]?[jt]sx?$/i,
-  /(^|\/)instrumentation(\.client)?\.[cm]?[jt]sx?$/i,
-  /(^|\/)pages\/.*\.[cm]?[jt]sx?$/i,
-  /(^|\/)api\/.*\.[cm]?[jt]sx?$/i,
-  /\.config(\.[^/]+)?\.[cm]?[jt]sx?$/i,
-];
-
 const OVERSIZED_LINE_THRESHOLD = 400;
 const MIN_HIGH_FAN_IN_THRESHOLD = 5;
 
 export function isFrameworkReached(file: ParsedFile): boolean {
-  if (FRAMEWORK_REACHED_ROLES.has(file.role)) {
-    return true;
-  }
-  return FRAMEWORK_REACHED_PATH_PATTERNS.some((pattern) =>
-    pattern.test(file.path),
-  );
+  return FRAMEWORK_REACHED_ROLES.has(file.role);
 }
 
 /**
@@ -301,7 +288,13 @@ export function computeRepoInsights(
     if (component.length > 1 || (component.length === 1 && selfLoops.has(component[0]))) {
       const members = [...component].sort((a, b) => a.localeCompare(b));
       const membersSet = new Set(members);
-      const cyclePath = extractShortestCycle(members[0], membersSet, adjacency);
+      let cyclePath: string[] = [];
+      for (const member of members) {
+        const candidate = extractShortestCycle(member, membersSet, adjacency);
+        if (cyclePath.length === 0 || candidate.length < cyclePath.length) {
+          cyclePath = candidate;
+        }
+      }
       cycles.push({ cyclePath, members });
     }
   }

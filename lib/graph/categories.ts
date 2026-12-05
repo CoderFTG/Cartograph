@@ -10,6 +10,18 @@ const ROLE_PALETTE: Record<string, { label: string; color: string }> = {
 
 const FALLBACK_COLORS = ["#d97706", "#db2777", "#059669", "#4f46e5"];
 
+export function getRoleMeta(
+  role: string,
+  fallbackIndex = 0,
+): { label: string; color: string } {
+  const preset = ROLE_PALETTE[role];
+  if (preset) return preset;
+  return {
+    label: role,
+    color: FALLBACK_COLORS[fallbackIndex % FALLBACK_COLORS.length],
+  };
+}
+
 export function summarizeFileCategories(
   files: ParsedFile[],
 ): FileCategorySummary[] {
@@ -23,12 +35,12 @@ export function summarizeFileCategories(
   );
 
   return entries.map(([role, count], idx) => {
-    const preset = ROLE_PALETTE[role];
+    const meta = getRoleMeta(role, idx);
     return {
       role,
-      label: preset?.label ?? role,
+      label: meta.label,
       count,
-      color: preset?.color ?? FALLBACK_COLORS[idx % FALLBACK_COLORS.length],
+      color: meta.color,
     };
   });
 }

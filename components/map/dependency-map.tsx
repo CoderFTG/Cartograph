@@ -20,6 +20,7 @@ import { computeHighlightState } from "@/lib/graph/selection";
 import type { CanvasSelection } from "@/lib/graph/types";
 import type { ParseResult } from "@/lib/parser/types";
 import { FolderNode, type FolderMapNode } from "./folder-node";
+import { useOptionalMapWorkspace } from "./map-context";
 
 const nodeTypes: NodeTypes = {
   folder: FolderNode,
@@ -27,18 +28,34 @@ const nodeTypes: NodeTypes = {
 
 function DependencyMapInner({ parseResult }: { parseResult: ParseResult }) {
   const { fitView, getZoom } = useReactFlow();
-  const [openNodeIds, setOpenNodeIds] = useState<Set<string>>(() => new Set());
-  const [scrollOffsets, setScrollOffsets] = useState<Record<string, number>>(
-    {},
+  const workspace = useOptionalMapWorkspace();
+
+  const [localOpenNodeIds, setLocalOpenNodeIds] = useState<Set<string>>(
+    () => new Set(),
   );
-  const [selection, setSelection] = useState<CanvasSelection>(null);
+  const [localScrollOffsets, setLocalScrollOffsets] = useState<
+    Record<string, number>
+  >({});
+  const [localSelection, setLocalSelection] = useState<CanvasSelection>(null);
+
+  const openNodeIds = workspace?.openNodeIds ?? localOpenNodeIds;
+  const setOpenNodeIds = workspace?.setOpenNodeIds ?? setLocalOpenNodeIds;
+  const scrollOffsets = workspace?.scrollOffsets ?? localScrollOffsets;
+  const setScrollOffsets =
+    workspace?.setScrollOffsets ?? setLocalScrollOffsets;
+  const selection = workspace?.selection ?? localSelection;
+  const setSelection = workspace?.setSelection ?? setLocalSelection;
+  const hoveredPaneFile = workspace?.hoveredPaneFile ?? null;
+  const setHoveredMapTarget = workspace?.setHoveredMapTarget;
 
   const pendingOpenRefitRef = useRef<{ zoomBeforeOpen: number } | null>(null);
+  const prevOpenSizeRef = useRef(openNodeIds.size);
 
-  const folded = useMemo(
+  const localFolded = useMemo(
     () => foldDirectories(parseResult.files, parseResult.edges),
     [parseResult.files, parseResult.edges],
   );
+  const folded = workspace?.folded ?? localFolded;
 
   const fileCountByNodeId = useMemo(() => {
     const map = new Map<string, number>();
@@ -87,31 +104,37 @@ function DependencyMapInner({ parseResult }: { parseResult: ParseResult }) {
       });
       setSelection({ kind: "node", nodeId });
     },
-    [getZoom],
+    [getZoom, setOpenNodeIds, setSelection],
   );
 
-  const handleCloseFolder = useCallback((nodeId: string) => {
-    setOpenNodeIds((prev) => {
-      const next = new Set(prev);
-      next.delete(nodeId);
-      return next;
-    });
-    setScrollOffsets((prev) => {
-      if (!(nodeId in prev)) return prev;
-      const next = { ...prev };
-      delete next[nodeId];
-      return next;
-    });
-    setSelection((prev) => {
-      if (!prev) return null;
-      if (prev.nodeId === nodeId) return { kind: "node", nodeId };
-      return prev;
-    });
-  }, []);
+  const handleCloseFolder = useCallback(
+    (nodeId: string) => {
+      setOpenNodeIds((prev) => {
+        const next = new Set(prev);
+        next.delete(nodeId);
+        return next;
+      });
+      setScrollOffsets((prev) => {
+        if (!(nodeId in prev)) return prev;
+        const next = { ...prev };
+        delete next[nodeId];
+        return next;
+      });
+      setSelection((prev) => {
+        if (!prev) return null;
+        if (prev.nodeId === nodeId) return { kind: "node", nodeId };
+        return prev;
+      });
+    },
+    [setOpenNodeIds, setScrollOffsets, setSelection],
+  );
 
-  const handleSelectFile = useCallback((nodeId: string, filePath: string) => {
-    setSelection({ kind: "file", nodeId, filePath });
-  }, []);
+  const handleSelectFile = useCallback(
+    (nodeId: string, filePath: string) => {
+      setSelection({ kind: "file", nodeId, filePath });
+    },
+    [setSelection],
+  );
 
   const handleScrollStep = useCallback(
     (nodeId: string, deltaRows: number) => {
@@ -129,8 +152,12 @@ function DependencyMapInner({ parseResult }: { parseResult: ParseResult }) {
         return { ...prev, [nodeId]: nextOffset };
       });
     },
-    [fileCountByNodeId],
+    [fileCountByNodeId, setScrollOffsets],
   );
+
+  const hoveredPaneNodeId = hoveredPaneFile
+    ? (folded.fileToNodeId.get(hoveredPaneFile) ?? null)
+    : null;
 
   const computedNodes: FolderMapNode[] = useMemo(() => {
     const highlightedFilePaths = Array.from(highlight.highlightedFilePaths);
@@ -140,6 +167,7 @@ function DependencyMapInner({ parseResult }: { parseResult: ParseResult }) {
         highlight.hasSelection && !highlight.highlightedNodeIds.has(ln.id);
       const isNodeSelected =
         selection?.kind === "node" && selection.nodeId === ln.id;
+      const isPaneHovered = hoveredPaneNodeId === ln.id;
 
       return {
         id: ln.id,
@@ -163,6 +191,8 @@ function DependencyMapInner({ parseResult }: { parseResult: ParseResult }) {
           overflowCount: ln.overflowCount,
           isSelected: isNodeSelected,
           isDimmed,
+          isPaneHovered,
+          paneHoveredFilePath: isPaneHovered ? hoveredPaneFile : null,
           hasSelection: highlight.hasSelection,
           selectedFilePath:
             selection?.kind === "file" && selection.nodeId === ln.id
@@ -172,6 +202,7 @@ function DependencyMapInner({ parseResult }: { parseResult: ParseResult }) {
           onClose: handleCloseFolder,
           onSelectFile: handleSelectFile,
           onScrollStep: handleScrollStep,
+          onHoverMapTarget: setHoveredMapTarget,
         },
       };
     });
@@ -179,21 +210,31 @@ function DependencyMapInner({ parseResult }: { parseResult: ParseResult }) {
     layout.nodes,
     highlight,
     selection,
+    hoveredPaneNodeId,
+    hoveredPaneFile,
     handleCloseFolder,
     handleSelectFile,
     handleScrollStep,
+    setHoveredMapTarget,
   ]);
 
   const computedEdges: Edge[] = useMemo(() => {
     return layout.edges.map((ge) => {
       const isHighlighted =
         !highlight.hasSelection || highlight.highlightedEdgeIds.has(ge.id);
+      const isPaneHoveredEdge =
+        hoveredPaneFile !== null &&
+        ge.fileEdges.some(
+          (fe) => fe.from === hoveredPaneFile || fe.to === hoveredPaneFile,
+        );
       const isIncoming = highlight.incomingEdgeIds.has(ge.id);
       const isOutgoing = highlight.outgoingEdgeIds.has(ge.id);
       const baseWidth = Math.min(2.5, 1 + Math.log2(ge.weight) * 0.45);
 
       let stroke = "var(--border-strong)";
-      if (highlight.hasSelection && isHighlighted) {
+      if (isPaneHoveredEdge && !highlight.hasSelection) {
+        stroke = "var(--accent)";
+      } else if (highlight.hasSelection && isHighlighted) {
         if (isIncoming && !isOutgoing) {
           stroke = "var(--incoming)";
         } else if (isOutgoing && !isIncoming) {
@@ -205,6 +246,9 @@ function DependencyMapInner({ parseResult }: { parseResult: ParseResult }) {
         stroke = "var(--border)";
       }
 
+      const emphasize =
+        (highlight.hasSelection && isHighlighted) || isPaneHoveredEdge;
+
       return {
         id: ge.id,
         source: ge.source,
@@ -213,26 +257,28 @@ function DependencyMapInner({ parseResult }: { parseResult: ParseResult }) {
         targetHandle: ge.targetHandle,
         type: "default",
         zIndex: 0,
-        markerEnd:
-          highlight.hasSelection && isHighlighted
-            ? {
-                type: MarkerType.ArrowClosed,
-                width: 12,
-                height: 12,
-                color: stroke,
-              }
-            : undefined,
+        markerEnd: emphasize
+          ? {
+              type: MarkerType.ArrowClosed,
+              width: 12,
+              height: 12,
+              color: stroke,
+            }
+          : undefined,
         style: {
           stroke,
-          strokeWidth:
-            highlight.hasSelection && isHighlighted
-              ? Math.max(1.5, baseWidth)
-              : baseWidth,
-          opacity: !highlight.hasSelection ? 0.5 : isHighlighted ? 0.92 : 0.06,
+          strokeWidth: emphasize ? Math.max(1.5, baseWidth) : baseWidth,
+          opacity: isPaneHoveredEdge
+            ? 1
+            : !highlight.hasSelection
+              ? 0.5
+              : isHighlighted
+                ? 0.92
+                : 0.06,
         },
       };
     });
-  }, [layout.edges, highlight]);
+  }, [layout.edges, highlight, hoveredPaneFile]);
 
   const [nodes, setNodes, onNodesChange] =
     useNodesState<FolderMapNode>(computedNodes);
@@ -246,9 +292,14 @@ function DependencyMapInner({ parseResult }: { parseResult: ParseResult }) {
     setEdges(computedEdges);
   }, [computedEdges, setEdges]);
 
-  // Refit after React Flow commits the expanded panel, never zooming in past
-  // the zoom level before the folder was opened.
+  // Refit after React Flow commits an expanded panel (from map or pane click),
+  // never zooming in past the zoom level before the folder was opened.
   useEffect(() => {
+    if (openNodeIds.size > prevOpenSizeRef.current && !pendingOpenRefitRef.current) {
+      pendingOpenRefitRef.current = { zoomBeforeOpen: getZoom() };
+    }
+    prevOpenSizeRef.current = openNodeIds.size;
+
     const pending = pendingOpenRefitRef.current;
     if (!pending) return;
     pendingOpenRefitRef.current = null;
@@ -261,7 +312,7 @@ function DependencyMapInner({ parseResult }: { parseResult: ParseResult }) {
       });
     });
     return () => cancelAnimationFrame(frame);
-  }, [nodes, fitView]);
+  }, [nodes, openNodeIds.size, getZoom, fitView]);
 
   const handleNodeClick: NodeMouseHandler<FolderMapNode> = useCallback(
     (_event, node) => {
@@ -271,7 +322,7 @@ function DependencyMapInner({ parseResult }: { parseResult: ParseResult }) {
         setSelection({ kind: "node", nodeId: node.id });
       }
     },
-    [handleOpenFolder],
+    [handleOpenFolder, setSelection],
   );
 
   return (

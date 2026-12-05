@@ -65,7 +65,7 @@ export function computeRepoSummary(parseResult: ParseResult): RepoSummary {
     repoName: getRepoName(rootDir),
     framework: adapter,
     fileCount: files.length,
-    importCount: edges.length,
+importCount: parseResult.coverage.imports.total,
     routeCount,
     unidentifiedCount,
     mostDependedOn,

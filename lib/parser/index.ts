@@ -4,7 +4,14 @@ export type {
   FileClassification,
   FileClassificationInput,
   FrameworkAdapter,
+  RouteExtractionInput,
 } from "./adapter";
+export {
+  DEFAULT_ADAPTERS,
+  nestjsAdapter,
+  nextjsAdapter,
+  reactAdapter,
+} from "./adapters";
 export { computeFanMetrics, deduplicateEdges } from "./graph";
 export { parseRepository } from "./parser";
 export type { ParseOptions } from "./parser";
@@ -20,6 +27,7 @@ export type {
   ParseResult,
   ParsedEdge,
   ParsedFile,
+  ParsedRoute,
   UnresolvedImportExample,
   UnresolvedImportReason,
 } from "./types";

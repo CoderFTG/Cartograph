@@ -28,6 +28,15 @@ export interface ParsedEdge {
   kind: EdgeKind;
 }
 
+export interface ParsedRoute {
+  /** HTTP method (e.g. "GET", "POST", "ALL"). */
+  method: string;
+  /** Full normalized route pattern (e.g. "/users/:id", "/api/health"). */
+  path: string;
+  /** Source file path (POSIX-normalized, relative to root) defining the route. */
+  filePath: string;
+}
+
 export type FileSkipReason =
   | "declaration-file"
   | "unsupported-extension"
@@ -105,5 +114,6 @@ export interface ParseResult {
   folders: string[];
   files: ParsedFile[];
   edges: ParsedEdge[];
+  routes: ParsedRoute[];
   coverage: CoverageReport;
 }

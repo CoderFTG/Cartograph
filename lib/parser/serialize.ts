@@ -45,6 +45,7 @@ export function isParseResult(value: unknown): value is ParseResult {
 
   if (!Array.isArray(value.files)) return false;
   if (!Array.isArray(value.edges)) return false;
+  if (!Array.isArray(value.routes)) return false;
   if (!isRecord(value.coverage)) return false;
 
   const { files: covFiles, imports: covImports, warnings } = value.coverage;
@@ -144,6 +145,17 @@ export function isParseResult(value: unknown): value is ParseResult {
       typeof edge.to !== "string" ||
       typeof edge.kind !== "string" ||
       !VALID_EDGE_KINDS.has(edge.kind)
+    ) {
+      return false;
+    }
+  }
+
+  for (const route of value.routes) {
+    if (!isRecord(route)) return false;
+    if (
+      typeof route.method !== "string" ||
+      typeof route.path !== "string" ||
+      typeof route.filePath !== "string"
     ) {
       return false;
     }

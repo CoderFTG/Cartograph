@@ -13,6 +13,7 @@ import {
   walkGraph,
   type WalkDirection,
 } from "@/lib/graph/walk";
+import type { ParsedRoute } from "@/lib/parser/types";
 import {
   useMapWorkspace,
   type DetailTab,
@@ -75,13 +76,16 @@ function FilePathRow({
 
 function PaneTabs({
   activeTab,
+  routeCount,
   onChange,
 }: {
   activeTab: DetailTab;
+  routeCount: number;
   onChange: (tab: DetailTab) => void;
 }) {
   const tabs: Array<{ id: DetailTab; label: string }> = [
     { id: "structure", label: "Structure" },
+    { id: "routes", label: `Routes (${routeCount})` },
     { id: "explanation", label: "Explanation" },
   ];
 
@@ -129,7 +133,18 @@ function describeReachedBy(role: string): string {
     case "entry-point":
       return "entry point";
     case "page":
+    case "page-route":
     case "route":
+    case "api-endpoint":
+    case "server-action":
+    case "controller":
+    case "gateway":
+    case "resolver":
+    case "module-def":
+    case "guard":
+    case "interceptor":
+    case "pipe":
+    case "filter":
     case "layout":
     case "middleware":
     case "config":
@@ -137,6 +152,95 @@ function describeReachedBy(role: string): string {
     default:
       return "imports only";
   }
+}
+
+const METHOD_BADGE_CLASS: Record<string, string> = {
+  GET: "text-emerald-600 dark:text-emerald-400 bg-emerald-500/10",
+  POST: "text-amber-600 dark:text-amber-400 bg-amber-500/10",
+  PUT: "text-blue-600 dark:text-blue-400 bg-blue-500/10",
+  PATCH: "text-indigo-600 dark:text-indigo-400 bg-indigo-500/10",
+  DELETE: "text-red-600 dark:text-red-400 bg-red-500/10",
+  HEAD: "text-text-muted bg-surface-muted",
+  OPTIONS: "text-text-muted bg-surface-muted",
+  ALL: "text-purple-600 dark:text-purple-400 bg-purple-500/10",
+};
+
+function RouteTable({
+  routes,
+  hoveredMapTarget,
+  fileToNodeId,
+  onSelect,
+  onHover,
+}: {
+  routes: ParsedRoute[];
+  hoveredMapTarget: HoveredMapTarget;
+  fileToNodeId: ReadonlyMap<string, string>;
+  onSelect: (filePath: string) => void;
+  onHover: (filePath: string | null) => void;
+}) {
+  if (routes.length === 0) {
+    return <p className="text-xs text-text-muted">No routes extracted.</p>;
+  }
+
+  return (
+    <div className="border border-border rounded overflow-hidden">
+      <table className="w-full text-left border-collapse table-fixed">
+        <thead>
+          <tr className="border-b border-border bg-surface-muted/50">
+            <th className="w-16 px-2 py-1 font-mono text-[10px] uppercase tracking-wider text-text-subtle font-normal">
+              Method
+            </th>
+            <th className="px-2 py-1 font-mono text-[10px] uppercase tracking-wider text-text-subtle font-normal">
+              Pattern
+            </th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-border">
+          {routes.map((route) => {
+            const highlighted = isFileHighlightedFromMap(
+              route.filePath,
+              hoveredMapTarget,
+              fileToNodeId,
+            );
+            const badgeClass =
+              METHOD_BADGE_CLASS[route.method] ??
+              "text-text-muted bg-surface-muted";
+
+            return (
+              <tr
+                key={`${route.method}:${route.path}:${route.filePath}`}
+                onClick={() => onSelect(route.filePath)}
+                onMouseEnter={() => onHover(route.filePath)}
+                onMouseLeave={() => onHover(null)}
+                title={`${route.method} ${route.path} (${route.filePath})`}
+                className={`cursor-pointer transition-colors ${
+                  highlighted
+                    ? "bg-accent/15 text-text"
+                    : "hover:bg-surface-muted text-text-muted hover:text-text"
+                }`}
+              >
+                <td className="px-2 py-1 align-top">
+                  <span
+                    className={`inline-block font-mono text-[10px] font-medium px-1 py-0.5 rounded ${badgeClass}`}
+                  >
+                    {route.method}
+                  </span>
+                </td>
+                <td className="px-2 py-1 min-w-0">
+                  <div className="font-mono text-[11px] text-text truncate">
+                    {route.path}
+                  </div>
+                  <div className="font-mono text-[10px] text-text-subtle truncate">
+                    {route.filePath}
+                  </div>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
 function ExplanationEmptyState() {
@@ -206,8 +310,8 @@ export function DetailPane() {
   const folderDetail = useMemo(() => {
     if (selection?.kind !== "node") return null;
     const node = nodesById.get(selection.nodeId);
-    return node ? computeFolderDetail(node) : null;
-  }, [selection, nodesById]);
+    return node ? computeFolderDetail(node, parseResult.adapter) : null;
+  }, [selection, nodesById, parseResult.adapter]);
 
   if (!selection) {
     const topDependedOn = repoSummary.mostDependedOn.slice(
@@ -231,7 +335,7 @@ export function DetailPane() {
             </div>
           </div>
 
-          <dl className="grid grid-cols-2 gap-1.5">
+          <dl className="grid grid-cols-3 gap-1.5">
             <div className="rounded border border-border bg-surface-muted/40 px-2 py-1.5">
               <dt className="font-mono text-[10px] uppercase tracking-wider text-text-subtle">
                 Files
@@ -256,16 +360,26 @@ export function DetailPane() {
                 {repoSummary.routeCount}
               </dd>
             </div>
-            <div className="rounded border border-border bg-surface-muted/40 px-2 py-1.5">
-              <dt className="font-mono text-[10px] uppercase tracking-wider text-text-subtle">
-                Unidentified
-              </dt>
-              <dd className="font-mono text-xs font-semibold tabular-nums text-text">
-                {repoSummary.unidentifiedCount}
-              </dd>
-            </div>
           </dl>
         </div>
+
+        <section className="p-3 space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-mono text-[10px] uppercase tracking-wider text-text-subtle">
+              Routes
+            </h2>
+            <span className="font-mono text-[10px] tabular-nums text-text-subtle">
+              {parseResult.routes.length}
+            </span>
+          </div>
+          <RouteTable
+            routes={parseResult.routes}
+            hoveredMapTarget={hoveredMapTarget}
+            fileToNodeId={folded.fileToNodeId}
+            onSelect={selectFileFromPane}
+            onHover={setHoveredPaneFile}
+          />
+        </section>
 
         <section className="p-3 space-y-1.5">
           <div className="flex items-center justify-between gap-2">
@@ -539,10 +653,24 @@ export function DetailPane() {
           </div>
         </div>
 
-        <PaneTabs activeTab={activeTab} onChange={setActiveTab} />
+        <PaneTabs
+          activeTab={activeTab}
+          routeCount={parseResult.routes.length}
+          onChange={setActiveTab}
+        />
 
         {activeTab === "explanation" ? (
           <ExplanationEmptyState />
+        ) : activeTab === "routes" ? (
+          <div className="p-3 space-y-2">
+            <RouteTable
+              routes={parseResult.routes}
+              hoveredMapTarget={hoveredMapTarget}
+              fileToNodeId={folded.fileToNodeId}
+              onSelect={selectFileFromPane}
+              onHover={setHoveredPaneFile}
+            />
+          </div>
         ) : (
           <div className="divide-y divide-border">
             <dl className="p-3 space-y-1.5 text-xs">
@@ -803,10 +931,24 @@ export function DetailPane() {
           </div>
         </div>
 
-        <PaneTabs activeTab={activeTab} onChange={setActiveTab} />
+        <PaneTabs
+          activeTab={activeTab}
+          routeCount={parseResult.routes.length}
+          onChange={setActiveTab}
+        />
 
         {activeTab === "explanation" ? (
           <ExplanationEmptyState />
+        ) : activeTab === "routes" ? (
+          <div className="p-3 space-y-2">
+            <RouteTable
+              routes={parseResult.routes}
+              hoveredMapTarget={hoveredMapTarget}
+              fileToNodeId={folded.fileToNodeId}
+              onSelect={selectFileFromPane}
+              onHover={setHoveredPaneFile}
+            />
+          </div>
         ) : (
           <div className="divide-y divide-border">
             <section className="p-3 space-y-1.5">

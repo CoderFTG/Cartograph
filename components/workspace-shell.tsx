@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { OrganizationSwitcher, UserButton } from "@clerk/nextjs";
+import Link from "next/link";
 import { Suspense } from "react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import type { ActiveOrganizationContext } from "@/lib/auth/org";
@@ -19,9 +20,12 @@ export function WorkspaceShell({
     <div className="h-dvh flex flex-col overflow-hidden bg-bg text-text">
       <header className="h-11 shrink-0 border-b border-border bg-surface px-3 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
-          <span className="font-mono text-xs font-semibold tracking-tight text-text shrink-0">
+          <Link
+            href="/workspace"
+            className="font-mono text-xs font-semibold tracking-tight text-text hover:text-accent shrink-0"
+          >
             Cartograph
-          </span>
+          </Link>
           <span className="text-border-strong select-none">/</span>
           {org ? (
             <>

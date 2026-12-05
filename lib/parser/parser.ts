@@ -4,9 +4,9 @@ import path from "node:path";
 import { Node, Project, SyntaxKind, ts } from "ts-morph";
 import {
   type FrameworkAdapter,
-  fallbackAdapter,
   selectAdapter,
 } from "./adapter";
+import { DEFAULT_ADAPTERS } from "./adapters";
 import { computeFanMetrics, deduplicateEdges } from "./graph";
 import type {
   CoverageReport,
@@ -17,6 +17,7 @@ import type {
   ParseResult,
   ParsedEdge,
   ParsedFile,
+  ParsedRoute,
   UnresolvedImportExample,
   UnresolvedImportReason,
 } from "./types";
@@ -335,7 +336,7 @@ export function parseRepository(
   const maxExamples = options.maxExamplesPerReason ?? 50;
   const walk = walkRepository(inputDir);
 
-  const adapter = selectAdapter(options.adapters ?? [fallbackAdapter], {
+  const adapter = selectAdapter(options.adapters ?? DEFAULT_ADAPTERS, {
     rootDir: walk.rootDir,
     files: walk.sourceFiles.map((f) => f.path),
   });
@@ -376,6 +377,7 @@ export function parseRepository(
       exportCount,
       reExportCount,
       hasDefaultExport,
+      sourceFile: sf,
     });
 
     if (classification.excludeReason) {
@@ -569,6 +571,31 @@ export function parseRepository(
 
   const edges = deduplicateEdges(rawEdges);
 
+  const rawRoutes: ParsedRoute[] = [];
+  if (adapter.extractRoutes) {
+    for (const walked of keptWalkedFiles) {
+      const sf = sourceFileByPath.get(walked.path);
+      if (!sf) continue;
+      rawRoutes.push(
+        ...adapter.extractRoutes({ path: walked.path, sourceFile: sf }),
+      );
+    }
+  }
+
+  const routeMap = new Map<string, ParsedRoute>();
+  for (const route of rawRoutes) {
+    const key = `${route.method}\0${route.path}\0${route.filePath}`;
+    if (!routeMap.has(key)) {
+      routeMap.set(key, route);
+    }
+  }
+  const routes = Array.from(routeMap.values()).sort(
+    (a, b) =>
+      a.path.localeCompare(b.path) ||
+      a.method.localeCompare(b.method) ||
+      a.filePath.localeCompare(b.filePath),
+  );
+
   const initialFiles: ParsedFile[] = keptWalkedFiles.map((walked) => ({
     path: walked.path,
     folder: walked.folder,
@@ -648,6 +675,7 @@ export function parseRepository(
     folders,
     files,
     edges,
+    routes,
     coverage,
   };
 }

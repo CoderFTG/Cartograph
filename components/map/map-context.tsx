@@ -15,7 +15,7 @@ import { MAX_OPEN_PANEL_ROWS } from "@/lib/graph/layout";
 import type { CanvasSelection, FoldedNode, FoldResult } from "@/lib/graph/types";
 import type { ParsedFile, ParseResult } from "@/lib/parser/types";
 
-export type DetailTab = "structure" | "explanation";
+export type DetailTab = "structure" | "routes" | "explanation";
 
 export type HoveredMapTarget =
   | { kind: "node"; nodeId: string }

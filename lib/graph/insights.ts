@@ -288,7 +288,13 @@ export function computeRepoInsights(
     if (component.length > 1 || (component.length === 1 && selfLoops.has(component[0]))) {
       const members = [...component].sort((a, b) => a.localeCompare(b));
       const membersSet = new Set(members);
-      const cyclePath = extractShortestCycle(members[0], membersSet, adjacency);
+      let cyclePath: string[] = [];
+      for (const member of members) {
+        const candidate = extractShortestCycle(member, membersSet, adjacency);
+        if (cyclePath.length === 0 || candidate.length < cyclePath.length) {
+          cyclePath = candidate;
+        }
+      }
       cycles.push({ cyclePath, members });
     }
   }

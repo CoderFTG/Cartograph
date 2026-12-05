@@ -259,7 +259,7 @@ export function computeRepoInsights(
       highFanIn.push({ path: file.path, fanIn: file.fanIn });
     }
 
-    if (file.role !== "test" && file.lineCount > OVERSIZED_LINE_THRESHOLD) {
+    if (file.lineCount > OVERSIZED_LINE_THRESHOLD) {
       oversized.push({ path: file.path, lineCount: file.lineCount });
     }
   }

@@ -78,7 +78,7 @@ const FRAMEWORK_REACHED_PATH_PATTERNS: RegExp[] = [
 const OVERSIZED_LINE_THRESHOLD = 400;
 const MIN_HIGH_FAN_IN_THRESHOLD = 5;
 
-function isFrameworkReached(file: ParsedFile): boolean {
+export function isFrameworkReached(file: ParsedFile): boolean {
   if (FRAMEWORK_REACHED_ROLES.has(file.role)) {
     return true;
   }

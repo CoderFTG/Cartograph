@@ -7,7 +7,8 @@ import {
   computeFolderDetail,
   computeRepoSummary,
 } from "@/lib/graph/detail";
-import { computeRepoInsights } from "@/lib/graph/insights";
+import { computeRepoInsights, isFrameworkReached } from "@/lib/graph/insights";
+import type { ParsedFile } from "@/lib/parser/types";
 import {
   DEFAULT_WALK_DEPTH,
   walkGraph,
@@ -122,21 +123,14 @@ function splitFilePath(filePath: string): { dir: string; name: string } {
   };
 }
 
-function describeReachedBy(role: string): string {
-  switch (role) {
-    case "test":
-      return "test file, collected by the test runner";
-    case "entry-point":
-      return "entry point";
-    case "page":
-    case "route":
-    case "layout":
-    case "middleware":
-    case "config":
-      return "framework convention";
-    default:
-      return "imports only";
+function describeReachedBy(file: ParsedFile): string {
+  if (file.role === "test") {
+    return "test file, collected by the test runner";
   }
+  if (file.role === "entry-point") {
+    return "entry point";
+  }
+  return isFrameworkReached(file) ? "framework convention" : "imports only";
 }
 
 function ExplanationEmptyState() {
@@ -604,7 +598,7 @@ export function DetailPane() {
               <div className="flex items-baseline gap-2">
                 <dt className="w-24 shrink-0 text-text-muted">Reached by</dt>
                 <dd className="text-text min-w-0 flex-1">
-                  {describeReachedBy(fileDetail.file.role)}
+                  {describeReachedBy(fileDetail.file)}
                 </dd>
               </div>
             </dl>

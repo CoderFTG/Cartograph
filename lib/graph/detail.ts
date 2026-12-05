@@ -35,14 +35,10 @@ export function getRepoName(rootDir: string): string {
 }
 
 export function computeRepoSummary(parseResult: ParseResult): RepoSummary {
-  const { files, edges, adapter, rootDir } = parseResult;
+  const { files, edges, routes, adapter, rootDir, coverage } = parseResult;
 
-  let routeCount = 0;
   let unidentifiedCount = 0;
   for (const file of files) {
-    if (file.role === "route") {
-      routeCount += 1;
-    }
     if (UNIDENTIFIED_ROLES.has(file.role)) {
       unidentifiedCount += 1;
     }
@@ -65,8 +61,8 @@ export function computeRepoSummary(parseResult: ParseResult): RepoSummary {
     repoName: getRepoName(rootDir),
     framework: adapter,
     fileCount: files.length,
-importCount: parseResult.coverage.imports.total,
-    routeCount,
+    importCount: coverage.imports.total,
+    routeCount: routes.length,
     unidentifiedCount,
     mostDependedOn,
     startReadingFiles,
@@ -100,10 +96,13 @@ export function computeFileDetail(
   };
 }
 
-export function computeFolderDetail(node: FoldedNode): FolderDetail {
+export function computeFolderDetail(
+  node: FoldedNode,
+  adapter = "fallback",
+): FolderDetail {
   return {
     node,
-    categories: summarizeFileCategories(node.files),
+    categories: summarizeFileCategories(node.files, adapter),
     files: node.files,
   };
 }

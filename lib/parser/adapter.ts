@@ -1,3 +1,6 @@
+import type { SourceFile } from "ts-morph";
+import type { ParsedRoute } from "./types";
+
 export interface AdapterContext {
   rootDir: string;
   files: string[];
@@ -10,6 +13,7 @@ export interface FileClassificationInput {
   exportCount: number;
   reExportCount: number;
   hasDefaultExport: boolean;
+  sourceFile?: SourceFile;
 }
 
 export interface FileClassification {
@@ -18,10 +22,17 @@ export interface FileClassification {
   excludeReason?: string;
 }
 
+export interface RouteExtractionInput {
+  path: string;
+  sourceFile: SourceFile;
+  rootDir?: string;
+}
+
 export interface FrameworkAdapter {
   readonly name: string;
   matches(context: AdapterContext): boolean;
   classifyFile(file: FileClassificationInput): FileClassification;
+  extractRoutes?(input: RouteExtractionInput): ParsedRoute[];
 }
 
 const TEST_FILE_PATTERN = /\.(test|spec)\.[cm]?[jt]sx?$/i;

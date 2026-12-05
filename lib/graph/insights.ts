@@ -67,24 +67,11 @@ const FRAMEWORK_REACHED_ROLES = new Set([
   "default",
 ]);
 
-const FRAMEWORK_REACHED_PATH_PATTERNS: RegExp[] = [
-  /(^|\/)(page|route|layout|loading|error|not-found|global-error|template|default|middleware|proxy)\.[cm]?[jt]sx?$/i,
-  /(^|\/)instrumentation(\.client)?\.[cm]?[jt]sx?$/i,
-  /(^|\/)pages\/.*\.[cm]?[jt]sx?$/i,
-  /(^|\/)api\/.*\.[cm]?[jt]sx?$/i,
-  /\.config(\.[^/]+)?\.[cm]?[jt]sx?$/i,
-];
-
 const OVERSIZED_LINE_THRESHOLD = 400;
 const MIN_HIGH_FAN_IN_THRESHOLD = 5;
 
 function isFrameworkReached(file: ParsedFile): boolean {
-  if (FRAMEWORK_REACHED_ROLES.has(file.role)) {
-    return true;
-  }
-  return FRAMEWORK_REACHED_PATH_PATTERNS.some((pattern) =>
-    pattern.test(file.path),
-  );
+  return FRAMEWORK_REACHED_ROLES.has(file.role);
 }
 
 /**

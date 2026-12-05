@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { getRoleMeta } from "@/lib/graph/categories";
 import {
   computeFileDetail,
@@ -14,6 +14,7 @@ import {
 } from "./map/map-context";
 
 const RESTING_LIST_LIMIT = 10;
+const FOLDER_FILE_PAGE_SIZE = 50;
 
 function isFileHighlightedFromMap(
   filePath: string,
@@ -118,6 +119,10 @@ function ExplanationEmptyState() {
 }
 
 export function DetailPane() {
+  const [folderFilePage, setFolderFilePage] = useState({
+    nodeId: "",
+    page: 0,
+  });
   const {
     parseResult,
     folded,
@@ -374,6 +379,15 @@ export function DetailPane() {
 
   if (folderDetail) {
     const { node, categories, files } = folderDetail;
+    const pageCount = Math.ceil(files.length / FOLDER_FILE_PAGE_SIZE);
+    const page = Math.min(
+      folderFilePage.nodeId === node.id ? folderFilePage.page : 0,
+      Math.max(0, pageCount - 1),
+    );
+    const visibleFiles = files.slice(
+      page * FOLDER_FILE_PAGE_SIZE,
+      (page + 1) * FOLDER_FILE_PAGE_SIZE,
+    );
 
     return (
       <div className="flex flex-col min-h-full">
@@ -431,7 +445,7 @@ export function DetailPane() {
                 </span>
               </div>
               <div className="space-y-0.5">
-                {files.map((file) => (
+                {visibleFiles.map((file) => (
                   <FilePathRow
                     key={file.path}
                     filePath={file.path}
@@ -446,6 +460,35 @@ export function DetailPane() {
                   />
                 ))}
               </div>
+              {pageCount > 1 ? (
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={page === 0}
+                    onClick={() =>
+                      setFolderFilePage({ nodeId: node.id, page: page - 1 })
+                    }
+                    className="px-2 py-1 rounded font-mono text-[10px] text-text-muted hover:bg-surface-muted hover:text-text disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    Previous
+                  </button>
+                  <span className="font-mono text-[10px] tabular-nums text-text-subtle">
+                    {page * FOLDER_FILE_PAGE_SIZE + 1}–
+                    {Math.min((page + 1) * FOLDER_FILE_PAGE_SIZE, files.length)}{" "}
+                    of {files.length}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={page === pageCount - 1}
+                    onClick={() =>
+                      setFolderFilePage({ nodeId: node.id, page: page + 1 })
+                    }
+                    className="px-2 py-1 rounded font-mono text-[10px] text-text-muted hover:bg-surface-muted hover:text-text disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    Next
+                  </button>
+                </div>
+              ) : null}
             </section>
           </div>
         )}

@@ -3,6 +3,7 @@
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import { getRowHandleInId, getRowHandleOutId } from "@/lib/graph/layout";
 import type { ParsedFile } from "@/lib/parser/types";
+import type { HoveredMapTarget } from "./map-context";
 
 export interface FolderMapNodeData extends Record<string, unknown> {
   folderId: string;
@@ -18,12 +19,15 @@ export interface FolderMapNodeData extends Record<string, unknown> {
   overflowCount: number;
   isSelected: boolean;
   isDimmed: boolean;
+  isPaneHovered: boolean;
+  paneHoveredFilePath: string | null;
   hasSelection: boolean;
   selectedFilePath: string | null;
   highlightedFilePaths: string[];
   onClose: (nodeId: string) => void;
   onSelectFile: (nodeId: string, filePath: string) => void;
   onScrollStep: (nodeId: string, deltaRows: number) => void;
+  onHoverMapTarget?: (target: HoveredMapTarget) => void;
 }
 
 export type FolderMapNode = Node<FolderMapNodeData, "folder">;
@@ -39,13 +43,17 @@ export function FolderNode({ id, data }: NodeProps<FolderMapNode>) {
   if (!data.isOpen) {
     return (
       <div
+        onMouseEnter={() =>
+          data.onHoverMapTarget?.({ kind: "node", nodeId: id })
+        }
+        onMouseLeave={() => data.onHoverMapTarget?.(null)}
         style={{
           width: data.width,
           height: data.height,
-          opacity: data.isDimmed ? 0.16 : 1,
+          opacity: data.isDimmed && !data.isPaneHovered ? 0.16 : 1,
         }}
         className={`rounded border bg-surface px-2.5 py-1.5 flex flex-col justify-between cursor-pointer select-none transition-opacity duration-100 ${
-          data.isSelected
+          data.isSelected || data.isPaneHovered
             ? "border-accent ring-2 ring-accent/40"
             : "border-border-strong hover:border-accent"
         }`}
@@ -85,16 +93,20 @@ export function FolderNode({ id, data }: NodeProps<FolderMapNode>) {
       style={{
         width: data.width,
         height: data.height,
-        opacity: data.isDimmed ? 0.16 : 1,
+        opacity: data.isDimmed && !data.isPaneHovered ? 0.16 : 1,
       }}
       className={`rounded border bg-surface flex flex-col overflow-hidden select-none transition-opacity duration-100 ${
-        data.isSelected
+        data.isSelected || data.isPaneHovered
           ? "border-accent ring-2 ring-accent/40"
           : "border-border-strong"
       }`}
     >
       <button
         type="button"
+        onMouseEnter={() =>
+          data.onHoverMapTarget?.({ kind: "node", nodeId: id })
+        }
+        onMouseLeave={() => data.onHoverMapTarget?.(null)}
         onClick={(e) => {
           e.stopPropagation();
           data.onClose(id);
@@ -139,16 +151,26 @@ export function FolderNode({ id, data }: NodeProps<FolderMapNode>) {
       >
         {data.visibleFiles.map((file) => {
           const isRowSelected = data.selectedFilePath === file.path;
+          const isRowPaneHovered = data.paneHoveredFilePath === file.path;
           const isRowHighlighted =
             !data.hasSelection ||
             data.isSelected ||
-            highlightedSet.has(file.path);
+            highlightedSet.has(file.path) ||
+            isRowPaneHovered;
 
           return (
             <div
               key={file.path}
               role="button"
               tabIndex={0}
+              onMouseEnter={() =>
+                data.onHoverMapTarget?.({
+                  kind: "file",
+                  nodeId: id,
+                  filePath: file.path,
+                })
+              }
+              onMouseLeave={() => data.onHoverMapTarget?.(null)}
               onClick={(e) => {
                 e.stopPropagation();
                 data.onSelectFile(id, file.path);
@@ -164,7 +186,9 @@ export function FolderNode({ id, data }: NodeProps<FolderMapNode>) {
               className={`relative h-[24px] px-2.5 flex items-center justify-between gap-2 cursor-pointer ${
                 isRowSelected
                   ? "bg-accent/20 text-text font-medium"
-                  : "hover:bg-surface-muted text-text-muted hover:text-text"
+                  : isRowPaneHovered
+                    ? "bg-accent/25 text-text ring-1 ring-inset ring-accent"
+                    : "hover:bg-surface-muted text-text-muted hover:text-text"
               }`}
             >
               <Handle

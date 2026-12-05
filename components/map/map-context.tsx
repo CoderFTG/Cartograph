@@ -39,6 +39,9 @@ export interface MapWorkspaceState {
   setHoveredPaneFile: Dispatch<SetStateAction<string | null>>;
   hoveredMapTarget: HoveredMapTarget;
   setHoveredMapTarget: Dispatch<SetStateAction<HoveredMapTarget>>;
+  selectedCategory: string | null;
+  setSelectedCategory: Dispatch<SetStateAction<string | null>>;
+  toggleCategory: (role: string) => void;
   selectFileFromPane: (filePath: string) => void;
 }
 
@@ -60,6 +63,11 @@ export function MapWorkspaceProvider({
   const [hoveredPaneFile, setHoveredPaneFile] = useState<string | null>(null);
   const [hoveredMapTarget, setHoveredMapTarget] =
     useState<HoveredMapTarget>(null);
+  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+
+  const toggleCategory = useCallback((role: string) => {
+    setSelectedCategory((prev) => (prev === role ? null : role));
+  }, []);
 
   const folded = useMemo(
     () => foldDirectories(parseResult.files, parseResult.edges),
@@ -137,6 +145,9 @@ export function MapWorkspaceProvider({
       setHoveredPaneFile,
       hoveredMapTarget,
       setHoveredMapTarget,
+      selectedCategory,
+      setSelectedCategory,
+      toggleCategory,
       selectFileFromPane,
     }),
     [
@@ -150,6 +161,8 @@ export function MapWorkspaceProvider({
       activeTab,
       hoveredPaneFile,
       hoveredMapTarget,
+      selectedCategory,
+      toggleCategory,
       selectFileFromPane,
     ],
   );

@@ -81,7 +81,7 @@ export function WorkspaceShell({
           {children}
         </main>
 
-        <aside className="w-72 shrink-0 border-l border-border bg-surface flex flex-col min-h-0">
+        <aside className="w-[340px] shrink-0 border-l border-border bg-surface flex flex-col min-h-0">
           <div className="h-8 px-3 border-b border-border flex items-center shrink-0">
             <span className="font-mono text-[11px] uppercase tracking-wider text-text-subtle">
               Inspector

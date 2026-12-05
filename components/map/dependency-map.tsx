@@ -47,6 +47,7 @@ function DependencyMapInner({ parseResult }: { parseResult: ParseResult }) {
   const setSelection = workspace?.setSelection ?? setLocalSelection;
   const hoveredPaneFile = workspace?.hoveredPaneFile ?? null;
   const setHoveredMapTarget = workspace?.setHoveredMapTarget;
+  const selectedCategory = workspace?.selectedCategory ?? null;
 
   const pendingOpenRefitRef = useRef<{ zoomBeforeOpen: number } | null>(null);
   const prevOpenSizeRef = useRef(openNodeIds.size);
@@ -160,12 +161,33 @@ function DependencyMapInner({ parseResult }: { parseResult: ParseResult }) {
     ? (folded.fileToNodeId.get(hoveredPaneFile) ?? null)
     : null;
 
+  const categoryMatchCountByNodeId = useMemo(() => {
+    if (!selectedCategory) return null;
+    const map = new Map<string, number>();
+    for (const node of folded.nodes) {
+      let count = 0;
+      for (const file of node.files) {
+        if (file.role === selectedCategory) {
+          count += 1;
+        }
+      }
+      map.set(node.id, count);
+    }
+    return map;
+  }, [folded.nodes, selectedCategory]);
+
   const computedNodes: FolderMapNode[] = useMemo(() => {
     const highlightedFilePaths = Array.from(highlight.highlightedFilePaths);
 
     return layout.nodes.map((ln) => {
-      const isDimmed =
+      const categoryMatchCount = categoryMatchCountByNodeId
+        ? (categoryMatchCountByNodeId.get(ln.id) ?? 0)
+        : null;
+      const isDimmedBySelection =
         highlight.hasSelection && !highlight.highlightedNodeIds.has(ln.id);
+      const isDimmedByCategory =
+        categoryMatchCount !== null && categoryMatchCount === 0;
+      const isDimmed = isDimmedBySelection || isDimmedByCategory;
       const isNodeSelected =
         selection?.kind === "node" && selection.nodeId === ln.id;
       const isPaneHovered = hoveredPaneNodeId === ln.id;
@@ -200,6 +222,8 @@ function DependencyMapInner({ parseResult }: { parseResult: ParseResult }) {
               ? selection.filePath
               : null,
           highlightedFilePaths,
+          selectedCategory,
+          categoryMatchCount,
           onClose: handleCloseFolder,
           onSelectFile: handleSelectFile,
           onScrollStep: handleScrollStep,
@@ -213,6 +237,8 @@ function DependencyMapInner({ parseResult }: { parseResult: ParseResult }) {
     selection,
     hoveredPaneNodeId,
     hoveredPaneFile,
+    selectedCategory,
+    categoryMatchCountByNodeId,
     handleCloseFolder,
     handleSelectFile,
     handleScrollStep,
@@ -223,6 +249,11 @@ function DependencyMapInner({ parseResult }: { parseResult: ParseResult }) {
     return layout.edges.map((ge) => {
       const isHighlighted =
         !highlight.hasSelection || highlight.highlightedEdgeIds.has(ge.id);
+      const isCategoryDimmed =
+        !highlight.hasSelection &&
+        categoryMatchCountByNodeId !== null &&
+        (categoryMatchCountByNodeId.get(ge.source) ?? 0) === 0 &&
+        (categoryMatchCountByNodeId.get(ge.target) ?? 0) === 0;
       const isPaneHoveredEdge =
         hoveredPaneFile !== null &&
         ge.fileEdges.some(
@@ -243,7 +274,7 @@ function DependencyMapInner({ parseResult }: { parseResult: ParseResult }) {
         } else {
           stroke = "var(--accent)";
         }
-      } else if (highlight.hasSelection && !isHighlighted) {
+      } else if ((highlight.hasSelection && !isHighlighted) || isCategoryDimmed) {
         stroke = "var(--border)";
       }
 
@@ -271,15 +302,17 @@ function DependencyMapInner({ parseResult }: { parseResult: ParseResult }) {
           strokeWidth: emphasize ? Math.max(1.5, baseWidth) : baseWidth,
           opacity: isPaneHoveredEdge
             ? 1
-            : !highlight.hasSelection
-              ? 0.5
-              : isHighlighted
-                ? 0.92
-                : 0.06,
+            : isCategoryDimmed
+              ? 0.06
+              : !highlight.hasSelection
+                ? 0.5
+                : isHighlighted
+                  ? 0.92
+                  : 0.06,
         },
       };
     });
-  }, [layout.edges, highlight, hoveredPaneFile]);
+  }, [layout.edges, highlight, hoveredPaneFile, categoryMatchCountByNodeId]);
 
   const [nodes, setNodes, onNodesChange] =
     useNodesState<FolderMapNode>(computedNodes);

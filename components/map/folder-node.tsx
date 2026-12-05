@@ -24,6 +24,8 @@ export interface FolderMapNodeData extends Record<string, unknown> {
   hasSelection: boolean;
   selectedFilePath: string | null;
   highlightedFilePaths: string[];
+  selectedCategory: string | null;
+  categoryMatchCount: number | null;
   onClose: (nodeId: string) => void;
   onSelectFile: (nodeId: string, filePath: string) => void;
   onScrollStep: (nodeId: string, deltaRows: number) => void;
@@ -118,7 +120,16 @@ export function FolderNode({ id, data }: NodeProps<FolderMapNode>) {
           {data.label}
         </span>
         <span className="flex items-center gap-2 font-mono text-[10px] tabular-nums shrink-0">
-          <span className="text-text-muted">{data.fileCount}f</span>
+          {data.categoryMatchCount !== null ? (
+            <span
+              className="text-accent font-medium"
+              title={`${data.categoryMatchCount} of ${data.fileCount} files match`}
+            >
+              {data.categoryMatchCount}/{data.fileCount}f
+            </span>
+          ) : (
+            <span className="text-text-muted">{data.fileCount}f</span>
+          )}
           <span className="text-incoming">↓{data.fanIn}</span>
           <span className="text-outgoing">↑{data.fanOut}</span>
         </span>
@@ -152,11 +163,15 @@ export function FolderNode({ id, data }: NodeProps<FolderMapNode>) {
         {data.visibleFiles.map((file) => {
           const isRowSelected = data.selectedFilePath === file.path;
           const isRowPaneHovered = data.paneHoveredFilePath === file.path;
+          const matchesCategory =
+            data.selectedCategory === null ||
+            file.role === data.selectedCategory;
           const isRowHighlighted =
-            !data.hasSelection ||
-            data.isSelected ||
-            highlightedSet.has(file.path) ||
-            isRowPaneHovered;
+            matchesCategory &&
+            (!data.hasSelection ||
+              data.isSelected ||
+              highlightedSet.has(file.path) ||
+              isRowPaneHovered);
 
           return (
             <div

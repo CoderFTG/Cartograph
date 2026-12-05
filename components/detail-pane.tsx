@@ -1,12 +1,18 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { getRoleMeta } from "@/lib/graph/categories";
 import {
   computeFileDetail,
   computeFolderDetail,
   computeRepoSummary,
 } from "@/lib/graph/detail";
+import { computeRepoInsights } from "@/lib/graph/insights";
+import {
+  DEFAULT_WALK_DEPTH,
+  walkGraph,
+  type WalkDirection,
+} from "@/lib/graph/walk";
 import {
   useMapWorkspace,
   type DetailTab,
@@ -82,7 +88,7 @@ function PaneTabs({
   return (
     <div
       role="tablist"
-      className="flex border-b border-border bg-surface-muted/40 shrink-0"
+      className="flex items-center gap-3 px-3 border-b border-border shrink-0"
     >
       {tabs.map((tab) => {
         const isActive = activeTab === tab.id;
@@ -93,9 +99,9 @@ function PaneTabs({
             role="tab"
             aria-selected={isActive}
             onClick={() => onChange(tab.id)}
-            className={`flex-1 h-8 px-3 font-mono text-[11px] border-b-2 cursor-pointer transition-colors ${
+            className={`h-8 px-1 text-xs border-b-2 cursor-pointer transition-colors ${
               isActive
-                ? "border-accent text-text font-medium bg-surface"
+                ? "border-accent text-text font-medium"
                 : "border-transparent text-text-muted hover:text-text"
             }`}
           >
@@ -105,6 +111,32 @@ function PaneTabs({
       })}
     </div>
   );
+}
+
+function splitFilePath(filePath: string): { dir: string; name: string } {
+  const idx = filePath.lastIndexOf("/");
+  if (idx === -1) return { dir: "", name: filePath };
+  return {
+    dir: filePath.slice(0, idx + 1),
+    name: filePath.slice(idx + 1),
+  };
+}
+
+function describeReachedBy(role: string): string {
+  switch (role) {
+    case "test":
+      return "test file, collected by the test runner";
+    case "entry-point":
+      return "entry point";
+    case "page":
+    case "route":
+    case "layout":
+    case "middleware":
+    case "config":
+      return "framework convention";
+    default:
+      return "imports only";
+  }
 }
 
 function ExplanationEmptyState() {
@@ -131,10 +163,36 @@ export function DetailPane() {
     selectFileFromPane,
   } = useMapWorkspace();
 
+  const [insightsOpen, setInsightsOpen] = useState(false);
+  const [walkState, setWalkState] = useState<{
+    filePath: string;
+    direction: WalkDirection;
+  } | null>(null);
+
   const repoSummary = useMemo(
     () => computeRepoSummary(parseResult),
     [parseResult],
   );
+
+  const repoInsights = useMemo(
+    () => computeRepoInsights(parseResult.files, parseResult.edges),
+    [parseResult.files, parseResult.edges],
+  );
+
+  const activeWalkDirection =
+    selection?.kind === "file" && walkState?.filePath === selection.filePath
+      ? walkState.direction
+      : null;
+
+  const walkEntries = useMemo(() => {
+    if (selection?.kind !== "file" || !activeWalkDirection) return null;
+    return walkGraph(
+      selection.filePath,
+      parseResult.edges,
+      activeWalkDirection,
+      DEFAULT_WALK_DEPTH,
+    );
+  }, [selection, activeWalkDirection, parseResult.edges]);
 
   const fileDetail = useMemo(() => {
     if (selection?.kind !== "file") return null;
@@ -274,30 +332,210 @@ export function DetailPane() {
             </div>
           )}
         </section>
+
+        <section className="p-3 space-y-2">
+          <button
+            type="button"
+            aria-expanded={insightsOpen}
+            onClick={() => setInsightsOpen((prev) => !prev)}
+            className="w-full flex items-center justify-between gap-2 text-left cursor-pointer group"
+          >
+            <span className="flex items-center gap-1.5">
+              <span className="font-mono text-[10px] text-text-subtle">
+                {insightsOpen ? "▾" : "▸"}
+              </span>
+              <h2 className="font-mono text-[10px] uppercase tracking-wider text-text-subtle group-hover:text-text">
+                Insights
+              </h2>
+            </span>
+            <span className="font-mono text-[10px] tabular-nums text-text-subtle">
+              {repoInsights.totalCount}
+            </span>
+          </button>
+
+          {insightsOpen ? (
+            <div className="space-y-3 pt-1">
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-mono text-[10px] uppercase tracking-wider text-text-muted">
+                    Unimported
+                  </h3>
+                  <span className="font-mono text-[10px] tabular-nums text-text-subtle">
+                    {repoInsights.unimported.items.length}
+                  </span>
+                </div>
+                <p className="text-[11px] text-text-muted">
+                  {repoInsights.unimported.sentence}
+                </p>
+                {repoInsights.unimported.items.length === 0 ? (
+                  <p className="text-xs text-text-subtle">None</p>
+                ) : (
+                  <div className="space-y-0.5">
+                    {repoInsights.unimported.items.map((item) => (
+                      <FilePathRow
+                        key={item.path}
+                        filePath={item.path}
+                        metric={`↑${item.fanOut}`}
+                        metricClassName="text-outgoing"
+                        isMapHovered={isFileHighlightedFromMap(
+                          item.path,
+                          hoveredMapTarget,
+                          folded.fileToNodeId,
+                        )}
+                        onSelect={selectFileFromPane}
+                        onHover={setHoveredPaneFile}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-1 pt-2 border-t border-border">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-mono text-[10px] uppercase tracking-wider text-text-muted">
+                    High fan-in
+                  </h3>
+                  <span className="font-mono text-[10px] tabular-nums text-text-subtle">
+                    {repoInsights.highFanIn.items.length}
+                  </span>
+                </div>
+                <p className="text-[11px] text-text-muted">
+                  {repoInsights.highFanIn.sentence}
+                </p>
+                {repoInsights.highFanIn.items.length === 0 ? (
+                  <p className="text-xs text-text-subtle">None</p>
+                ) : (
+                  <div className="space-y-0.5">
+                    {repoInsights.highFanIn.items.map((item) => (
+                      <FilePathRow
+                        key={item.path}
+                        filePath={item.path}
+                        metric={`↓${item.fanIn}`}
+                        metricClassName="text-incoming"
+                        isMapHovered={isFileHighlightedFromMap(
+                          item.path,
+                          hoveredMapTarget,
+                          folded.fileToNodeId,
+                        )}
+                        onSelect={selectFileFromPane}
+                        onHover={setHoveredPaneFile}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-1 pt-2 border-t border-border">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-mono text-[10px] uppercase tracking-wider text-text-muted">
+                    Import cycles
+                  </h3>
+                  <span className="font-mono text-[10px] tabular-nums text-text-subtle">
+                    {repoInsights.cycles.items.length}
+                  </span>
+                </div>
+                <p className="text-[11px] text-text-muted">
+                  {repoInsights.cycles.sentence}
+                </p>
+                {repoInsights.cycles.items.length === 0 ? (
+                  <p className="text-xs text-text-subtle">None</p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {repoInsights.cycles.items.map((cycle) => (
+                      <div
+                        key={cycle.members.join("|")}
+                        className="rounded border border-border bg-surface-muted/40 p-1.5 space-y-0.5"
+                      >
+                        {cycle.cyclePath.map((filePath, idx) => (
+                          <div
+                            key={`${idx}-${filePath}`}
+                            className="flex items-center gap-1"
+                          >
+                            <span className="font-mono text-[10px] text-text-subtle w-3 shrink-0">
+                              {idx === 0 ? "•" : "→"}
+                            </span>
+                            <FilePathRow
+                              filePath={filePath}
+                              isMapHovered={isFileHighlightedFromMap(
+                                filePath,
+                                hoveredMapTarget,
+                                folded.fileToNodeId,
+                              )}
+                              onSelect={selectFileFromPane}
+                              onHover={setHoveredPaneFile}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-1 pt-2 border-t border-border">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-mono text-[10px] uppercase tracking-wider text-text-muted">
+                    Long files
+                  </h3>
+                  <span className="font-mono text-[10px] tabular-nums text-text-subtle">
+                    {repoInsights.oversized.items.length}
+                  </span>
+                </div>
+                <p className="text-[11px] text-text-muted">
+                  {repoInsights.oversized.sentence}
+                </p>
+                {repoInsights.oversized.items.length === 0 ? (
+                  <p className="text-xs text-text-subtle">None</p>
+                ) : (
+                  <div className="space-y-0.5">
+                    {repoInsights.oversized.items.map((item) => (
+                      <FilePathRow
+                        key={item.path}
+                        filePath={item.path}
+                        metric={`${item.lineCount}L`}
+                        isMapHovered={isFileHighlightedFromMap(
+                          item.path,
+                          hoveredMapTarget,
+                          folded.fileToNodeId,
+                        )}
+                        onSelect={selectFileFromPane}
+                        onHover={setHoveredPaneFile}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : null}
+        </section>
       </div>
     );
   }
 
   if (fileDetail) {
     const roleMeta = getRoleMeta(fileDetail.file.role);
+    const currentFilePath = fileDetail.file.path;
+    const { dir, name } = splitFilePath(currentFilePath);
+    const toggleWalk = (direction: WalkDirection) => {
+      setWalkState((prev) =>
+        prev?.filePath === currentFilePath && prev?.direction === direction
+          ? null
+          : { filePath: currentFilePath, direction },
+      );
+    };
+
+    const step1Entries =
+      walkEntries?.filter((entry) => entry.depth === 1) ?? [];
+    const step2Entries =
+      walkEntries?.filter((entry) => entry.depth === 2) ?? [];
 
     return (
       <div className="flex flex-col min-h-full">
-        <div className="p-3 border-b border-border space-y-1.5">
-          <div className="font-mono text-xs font-semibold text-text break-all">
-            {fileDetail.file.path}
-          </div>
-          <div className="flex items-center justify-between gap-2 text-[11px]">
-            <span className="inline-flex items-center gap-1.5 text-text-muted">
-              <span
-                className="w-2 h-2 rounded-[2px] shrink-0"
-                style={{ backgroundColor: roleMeta.color }}
-              />
-              <span>{roleMeta.label}</span>
-            </span>
-            <span className="font-mono tabular-nums text-text-subtle">
-              {fileDetail.file.lineCount} lines
-            </span>
+        <div className="px-3 pt-2.5 pb-2 space-y-0.5">
+          <div className="text-[11px] text-text-subtle">file</div>
+          <div className="font-mono text-xs break-all leading-snug">
+            {dir ? <span className="text-text-muted">{dir}</span> : null}
+            <span className="font-semibold text-text">{name}</span>
           </div>
         </div>
 
@@ -307,6 +545,181 @@ export function DetailPane() {
           <ExplanationEmptyState />
         ) : (
           <div className="divide-y divide-border">
+            <dl className="p-3 space-y-1.5 text-xs">
+              <div className="flex items-baseline gap-2">
+                <dt className="w-24 shrink-0 text-text-muted">Kind</dt>
+                <dd className="flex items-center gap-1.5 font-mono text-text min-w-0 flex-1">
+                  <span
+                    className="w-2.5 h-2.5 rounded-[2px] shrink-0"
+                    style={{ backgroundColor: roleMeta.color }}
+                    title={roleMeta.label}
+                  />
+                  <span className="truncate">
+                    {fileDetail.file.extension || roleMeta.label}
+                  </span>
+                </dd>
+              </div>
+
+              <div className="flex items-baseline gap-2">
+                <dt className="w-24 shrink-0 text-text-muted">Folder</dt>
+                <dd
+                  className="font-mono text-text truncate min-w-0 flex-1"
+                  title={fileDetail.file.folder}
+                >
+                  {fileDetail.file.folder === "."
+                    ? "(root)"
+                    : fileDetail.file.folder}
+                </dd>
+              </div>
+
+              <div className="flex items-baseline gap-2">
+                <dt className="w-24 shrink-0 text-text-muted">Length</dt>
+                <dd className="tabular-nums text-text min-w-0 flex-1">
+                  {fileDetail.file.lineCount} lines
+                </dd>
+              </div>
+
+              <div className="flex items-baseline gap-2">
+                <dt className="w-24 shrink-0 text-text-muted">Depends on</dt>
+                <dd className="tabular-nums text-text min-w-0 flex-1">
+                  <span className="text-outgoing">
+                    {fileDetail.dependencies.length}
+                  </span>{" "}
+                  {fileDetail.dependencies.length === 1 ? "file" : "files"}
+                </dd>
+              </div>
+
+              <div className="flex items-baseline gap-2">
+                <dt className="w-24 shrink-0 text-text-muted">
+                  Depended on by
+                </dt>
+                <dd className="tabular-nums text-text min-w-0 flex-1">
+                  <span className="text-incoming">
+                    {fileDetail.dependents.length}
+                  </span>{" "}
+                  {fileDetail.dependents.length === 1 ? "file" : "files"}
+                </dd>
+              </div>
+
+              <div className="flex items-baseline gap-2">
+                <dt className="w-24 shrink-0 text-text-muted">Reached by</dt>
+                <dd className="text-text min-w-0 flex-1">
+                  {describeReachedBy(fileDetail.file.role)}
+                </dd>
+              </div>
+            </dl>
+
+            <section className="p-3 space-y-3">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  aria-pressed={activeWalkDirection === "dependents"}
+                  onClick={() => toggleWalk("dependents")}
+                  className={`h-7 px-3 rounded border text-xs whitespace-nowrap cursor-pointer transition-colors ${
+                    activeWalkDirection === "dependents"
+                      ? "border-accent bg-accent/15 text-text font-medium"
+                      : "border-border bg-surface-muted/40 text-text-muted hover:text-text hover:border-border-strong"
+                  }`}
+                >
+                  Blast radius
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={activeWalkDirection === "dependencies"}
+                  onClick={() => toggleWalk("dependencies")}
+                  className={`h-7 px-3 rounded border text-xs whitespace-nowrap cursor-pointer transition-colors ${
+                    activeWalkDirection === "dependencies"
+                      ? "border-accent bg-accent/15 text-text font-medium"
+                      : "border-border bg-surface-muted/40 text-text-muted hover:text-text hover:border-border-strong"
+                  }`}
+                >
+                  Dependency chain
+                </button>
+              </div>
+
+              {walkEntries !== null ? (
+                <div className="space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="text-xs font-medium text-text shrink-0 leading-snug">
+                      {activeWalkDirection === "dependents"
+                        ? "Blast radius"
+                        : "Dependency chain"}
+                    </div>
+                    <div className="text-[11px] text-text-muted leading-snug flex-1">
+                      {activeWalkDirection === "dependents"
+                        ? "what imports this, directly or through others"
+                        : "what this imports, directly or through others"}
+                    </div>
+                    <span
+                      className={`font-mono text-xs tabular-nums shrink-0 ${
+                        activeWalkDirection === "dependents"
+                          ? "text-incoming"
+                          : "text-outgoing"
+                      }`}
+                    >
+                      {walkEntries.length}
+                    </span>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="text-[11px] text-text-muted tabular-nums">
+                      1 step away · {step1Entries.length}
+                    </div>
+                    {step1Entries.length === 0 ? (
+                      <p className="text-xs text-text-muted">None.</p>
+                    ) : (
+                      <div className="space-y-0.5">
+                        {step1Entries.map((entry) => (
+                          <FilePathRow
+                            key={entry.path}
+                            filePath={entry.path}
+                            isMapHovered={isFileHighlightedFromMap(
+                              entry.path,
+                              hoveredMapTarget,
+                              folded.fileToNodeId,
+                            )}
+                            onSelect={selectFileFromPane}
+                            onHover={setHoveredPaneFile}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="text-[11px] text-text-muted tabular-nums">
+                      2 steps away · {step2Entries.length}
+                    </div>
+                    {step2Entries.length === 0 ? (
+                      <p className="text-xs text-text-muted">None.</p>
+                    ) : (
+                      <div className="space-y-0.5">
+                        {step2Entries.map((entry) => (
+                          <FilePathRow
+                            key={entry.path}
+                            filePath={entry.path}
+                            isMapHovered={isFileHighlightedFromMap(
+                              entry.path,
+                              hoveredMapTarget,
+                              folded.fileToNodeId,
+                            )}
+                            onSelect={selectFileFromPane}
+                            onHover={setHoveredPaneFile}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {step2Entries.length === 0 ? (
+                    <p className="text-[11px] text-text-subtle">
+                      Nothing further than 2 steps.
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+            </section>
+
             <section className="p-3 space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="font-mono text-[10px] uppercase tracking-wider text-text-subtle">

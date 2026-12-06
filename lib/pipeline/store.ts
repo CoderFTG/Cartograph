@@ -80,6 +80,7 @@ export interface StoreParseResultInput {
   organizationId: string;
   commitSha: string;
   parseResult: ParseResult;
+  aiClassifiedPaths?: ReadonlySet<string>;
 }
 
 /**
@@ -90,7 +91,13 @@ export async function storeParseResult(
   supabase: SupabaseClient,
   input: StoreParseResultInput,
 ): Promise<void> {
-  const { analysisId, organizationId, commitSha, parseResult } = input;
+  const {
+    analysisId,
+    organizationId,
+    commitSha,
+    parseResult,
+    aiClassifiedPaths,
+  } = input;
 
   const fileRows = parseResult.files.map((file) => ({
     organization_id: organizationId,
@@ -137,7 +144,7 @@ export async function storeParseResult(
         analysis_id: analysisId,
         file_id: fileId,
         role: file.role,
-        source: parseResult.adapter,
+        source: aiClassifiedPaths?.has(file.path) ? "ai" : parseResult.adapter,
       },
     ];
   });

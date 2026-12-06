@@ -7,6 +7,7 @@ import {
   selectAdapter,
 } from "./adapter";
 import { DEFAULT_ADAPTERS } from "./adapters";
+import { extractCommonJsExports } from "./commonjs";
 import { computeFanMetrics, deduplicateEdges } from "./graph";
 import type {
   CoverageReport,
@@ -363,12 +364,29 @@ export function parseRepository(
     if (!sf) continue;
 
     const exportDeclarations = sf.getExportDeclarations();
-    const reExportCount = exportDeclarations.filter((d) =>
+    const esmReExportCount = exportDeclarations.filter((d) =>
       d.hasModuleSpecifier(),
     ).length;
+    const cjsExports = extractCommonJsExports(sf);
+    const reExportCount = esmReExportCount + cjsExports.reExportCount;
+    const cjsExportCount =
+      cjsExports.names.length > 0
+        ? cjsExports.names.length
+        : cjsExports.hasDefaultExport
+          ? 1
+          : 0;
     const exportCount =
-      sf.getExportedDeclarations().size + exportDeclarations.length;
-    const hasDefaultExport = sf.getDefaultExportSymbol() !== undefined;
+      sf.getExportedDeclarations().size +
+      exportDeclarations.length +
+      cjsExportCount;
+    const hasDefaultExport =
+      sf.getDefaultExportSymbol() !== undefined || cjsExports.hasDefaultExport;
+    const exportedNames = Array.from(
+      new Set([
+        ...sf.getExportedDeclarations().keys(),
+        ...cjsExports.names,
+      ]),
+    );
 
     const classification = adapter.classifyFile({
       path: walked.path,
@@ -377,6 +395,7 @@ export function parseRepository(
       exportCount,
       reExportCount,
       hasDefaultExport,
+      exportedNames,
       sourceFile: sf,
     });
 

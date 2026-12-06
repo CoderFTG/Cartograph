@@ -6,6 +6,30 @@ function normalizeCandidatePath(raw: string): string {
   return raw.replace(/^\.\//, "").replace(/^\/+/, "");
 }
 
+function stripStrayMarkers(text: string): string {
+  return text.replace(/[`*#]/g, "");
+}
+
+function renderNonPathSegment(
+  text: string,
+  renderAsCode: boolean,
+  stripMarkers: boolean,
+  key: string,
+): ReactNode {
+  const cleaned = stripMarkers ? stripStrayMarkers(text) : text;
+  if (renderAsCode) {
+    return (
+      <code
+        key={key}
+        className="font-mono text-[11px] px-1 py-0.5 rounded bg-surface-muted text-text"
+      >
+        {cleaned}
+      </code>
+    );
+  }
+  return cleaned;
+}
+
 function splitTextWithKnownPaths(
   text: string,
   knownPathsSet: ReadonlySet<string>,
@@ -14,6 +38,7 @@ function splitTextWithKnownPaths(
   onHoverFile: (path: string | null) => void,
   keyPrefix: string,
   renderAsCode: boolean,
+  stripMarkersInProse: boolean,
 ): ReactNode[] {
   const trimmed = normalizeCandidatePath(text.trim());
   if (knownPathsSet.has(trimmed)) {
@@ -32,20 +57,16 @@ function splitTextWithKnownPaths(
   }
 
   if (sortedPaths.length === 0 || !text) {
-    if (renderAsCode) {
-      return [
-        <code
-          key={`${keyPrefix}-code`}
-          className="font-mono text-[11px] px-1 py-0.5 rounded bg-surface-muted text-text"
-        >
-          {text}
-        </code>,
-      ];
-    }
-    return [text];
+    return [
+      renderNonPathSegment(
+        text,
+        renderAsCode,
+        stripMarkersInProse,
+        `${keyPrefix}-plain`,
+      ),
+    ];
   }
 
-  // Match any known repo path appearing in prose, longest paths first.
   const nodes: ReactNode[] = [];
   let cursor = 0;
   let matchIndex = 0;
@@ -55,41 +76,44 @@ function splitTextWithKnownPaths(
     let bestPath = "";
 
     for (const candidate of sortedPaths) {
-      const idx = text.indexOf(candidate, cursor);
-      if (idx === -1) continue;
+      let searchFrom = cursor;
+      while (searchFrom < text.length) {
+        const idx = text.indexOf(candidate, searchFrom);
+        if (idx === -1) break;
 
-      const prevChar = idx > 0 ? text[idx - 1] : " ";
-      const nextChar =
-        idx + candidate.length < text.length
-          ? text[idx + candidate.length]
-          : " ";
-      const validBoundary =
-        /[\s(`"'[\{,:;]/.test(prevChar) && /[\s)`"'\]\},.:;!?]/.test(nextChar);
+        const prevChar = idx > 0 ? text[idx - 1] : " ";
+        const nextChar =
+          idx + candidate.length < text.length
+            ? text[idx + candidate.length]
+            : " ";
+        const validBoundary =
+          /[\s(`"'[\{,:;]/.test(prevChar) &&
+          /[\s)`"'\]\},.:;!?]/.test(nextChar);
 
-      if (!validBoundary) continue;
+        if (validBoundary) {
+          if (
+            bestStart === -1 ||
+            idx < bestStart ||
+            (idx === bestStart && candidate.length > bestPath.length)
+          ) {
+            bestStart = idx;
+            bestPath = candidate;
+          }
+          break;
+        }
 
-      if (
-        bestStart === -1 ||
-        idx < bestStart ||
-        (idx === bestStart && candidate.length > bestPath.length)
-      ) {
-        bestStart = idx;
-        bestPath = candidate;
+        searchFrom = idx + 1;
       }
     }
 
     if (bestStart === -1) {
       const rest = text.slice(cursor);
       nodes.push(
-        renderAsCode ? (
-          <code
-            key={`${keyPrefix}-rest-${matchIndex}`}
-            className="font-mono text-[11px] px-1 py-0.5 rounded bg-surface-muted text-text"
-          >
-            {rest}
-          </code>
-        ) : (
-          rest
+        renderNonPathSegment(
+          rest,
+          renderAsCode,
+          stripMarkersInProse,
+          `${keyPrefix}-rest-${matchIndex}`,
         ),
       );
       break;
@@ -98,15 +122,11 @@ function splitTextWithKnownPaths(
     if (bestStart > cursor) {
       const before = text.slice(cursor, bestStart);
       nodes.push(
-        renderAsCode ? (
-          <code
-            key={`${keyPrefix}-before-${matchIndex}`}
-            className="font-mono text-[11px] px-1 py-0.5 rounded bg-surface-muted text-text"
-          >
-            {before}
-          </code>
-        ) : (
-          before
+        renderNonPathSegment(
+          before,
+          renderAsCode,
+          stripMarkersInProse,
+          `${keyPrefix}-before-${matchIndex}`,
         ),
       );
     }
@@ -132,10 +152,6 @@ function splitTextWithKnownPaths(
   return nodes;
 }
 
-function stripStrayMarkers(text: string): string {
-  return text.replace(/[`*#]/g, "");
-}
-
 function renderInline(
   line: string,
   knownPathsSet: ReadonlySet<string>,
@@ -145,7 +161,6 @@ function renderInline(
   keyPrefix: string,
 ): ReactNode[] {
   const result: ReactNode[] = [];
-  // Tokenize matched `inline code` and **bold** spans cleanly.
   const tokenRegex = /(`[^`]+`|\*\*[^*]+\*\*)/g;
   let lastIndex = 0;
   let tokenIdx = 0;
@@ -153,7 +168,7 @@ function renderInline(
   for (const match of line.matchAll(tokenRegex)) {
     const start = match.index ?? 0;
     if (start > lastIndex) {
-      const plain = stripStrayMarkers(line.slice(lastIndex, start));
+      const plain = line.slice(lastIndex, start);
       result.push(
         ...splitTextWithKnownPaths(
           plain,
@@ -163,6 +178,7 @@ function renderInline(
           onHoverFile,
           `${keyPrefix}-p-${tokenIdx}`,
           false,
+          true,
         ),
       );
     }
@@ -179,10 +195,11 @@ function renderInline(
           onHoverFile,
           `${keyPrefix}-c-${tokenIdx}`,
           true,
+          false,
         ),
       );
     } else if (token.startsWith("**") && token.endsWith("**")) {
-      const inner = stripStrayMarkers(token.slice(2, -2));
+      const inner = token.slice(2, -2);
       result.push(
         <strong
           key={`${keyPrefix}-b-${tokenIdx}`}
@@ -196,6 +213,7 @@ function renderInline(
             onHoverFile,
             `${keyPrefix}-bi-${tokenIdx}`,
             false,
+            true,
           )}
         </strong>,
       );
@@ -206,7 +224,7 @@ function renderInline(
   }
 
   if (lastIndex < line.length) {
-    const tail = stripStrayMarkers(line.slice(lastIndex));
+    const tail = line.slice(lastIndex);
     result.push(
       ...splitTextWithKnownPaths(
         tail,
@@ -216,6 +234,7 @@ function renderInline(
         onHoverFile,
         `${keyPrefix}-tail`,
         false,
+        true,
       ),
     );
   }
@@ -256,12 +275,10 @@ function parseBlocks(raw: string): Block[] {
       continue;
     }
 
-    // Drop fenced code delimiters if a model emits one despite instructions.
     if (trimmed.startsWith("```")) {
       continue;
     }
 
-    // Strip any accidental heading markers and treat as bolded paragraph text.
     const headingMatch = trimmed.match(/^#{1,6}\s+(.+)$/);
     if (headingMatch) {
       flushList();

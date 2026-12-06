@@ -1,5 +1,7 @@
 "use client";
 
+import { useMemo } from "react";
+import { summarizeFileCategories } from "@/lib/graph/categories";
 import type { FileCategorySummary } from "@/lib/graph/types";
 import { useOptionalMapWorkspace } from "./map/map-context";
 
@@ -9,12 +11,22 @@ export function CategoryRail({
   categories: FileCategorySummary[];
 }) {
   const workspace = useOptionalMapWorkspace();
+  const effectiveCategories = useMemo(
+    () =>
+      workspace
+        ? summarizeFileCategories(
+            workspace.parseResult.files,
+            workspace.parseResult.adapter,
+          )
+        : categories,
+    [workspace, categories],
+  );
   const selectedCategory = workspace?.selectedCategory ?? null;
   const toggleCategory = workspace?.toggleCategory;
 
   return (
     <ul className="py-1.5 px-1.5 space-y-0.5">
-      {categories.map((cat) => {
+      {effectiveCategories.map((cat) => {
         const isActive = selectedCategory === cat.role;
         const isDimmed = selectedCategory !== null && !isActive;
 

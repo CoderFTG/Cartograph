@@ -56,6 +56,19 @@ export async function runAnalysisPipeline(
 
     fetched = await fetchGitHubArchive(repoUrl);
 
+    const { data: analysisRow } = await supabase
+      .from("analyses")
+      .select("project_id")
+      .eq("id", analysisId)
+      .maybeSingle<{ project_id: string }>();
+
+    if (analysisRow?.project_id) {
+      await supabase
+        .from("projects")
+        .update({ default_branch: fetched.defaultBranch })
+        .eq("id", analysisRow.project_id);
+    }
+
     currentStage = "selecting";
     await updateAnalysisStage(
       supabase,

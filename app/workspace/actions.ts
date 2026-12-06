@@ -11,12 +11,26 @@ export async function submitRepositoryAction(
   _prevState: SubmitRepoState,
   formData: FormData,
 ): Promise<SubmitRepoState> {
+  return runRepositorySubmit(formData, false);
+}
+
+export async function reanalyseRepositoryAction(
+  _prevState: SubmitRepoState,
+  formData: FormData,
+): Promise<SubmitRepoState> {
+  return runRepositorySubmit(formData, true);
+}
+
+async function runRepositorySubmit(
+  formData: FormData,
+  forceReanalyse: boolean,
+): Promise<SubmitRepoState> {
   const rawUrl = formData.get("repoUrl");
   const repoUrl = typeof rawUrl === "string" ? rawUrl : "";
 
   let analysisId: string;
   try {
-    const result = await startAnalysis(repoUrl);
+    const result = await startAnalysis(repoUrl, { forceReanalyse });
     analysisId = result.analysisId;
   } catch (error) {
     return {

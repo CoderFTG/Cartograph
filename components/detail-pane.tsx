@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState, useMemo, useState } from "react";
-import { submitRepositoryAction } from "@/app/workspace/actions";
+import { reanalyseRepositoryAction } from "@/app/workspace/actions";
 import { getRoleMeta } from "@/lib/graph/categories";
 import {
   computeFileDetail,
@@ -258,7 +258,7 @@ function ExplanationPanel({
   } = useMapWorkspace();
 
   const [reanalyseState, reanalyseAction, isReanalysing] = useActionState(
-    submitRepositoryAction,
+    reanalyseRepositoryAction,
     { error: null },
   );
 
@@ -318,6 +318,11 @@ function ExplanationPanel({
               {reanalyseState.error}
             </p>
           ) : null}
+        </div>
+      ) : entry?.staleness.unavailable ? (
+        <div className="rounded border border-border bg-surface-muted/40 p-2 text-[11px] leading-snug text-text-muted">
+          {entry.staleness.message ??
+            "Could not verify repository freshness on GitHub."}
         </div>
       ) : null}
 

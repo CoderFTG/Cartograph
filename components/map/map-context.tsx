@@ -24,7 +24,8 @@ export type HoveredMapTarget =
 
 export interface ExplanationStaleness {
   stale: boolean;
-  reason: "file_changed" | "repo_advanced" | null;
+  unavailable: boolean;
+  reason: "file_changed" | "repo_advanced" | "check_unavailable" | null;
   message: string | null;
   analysedCommitSha: string | null;
   latestCommitSha: string | null;
@@ -222,6 +223,7 @@ export function MapWorkspaceProvider({
           model: data.model ?? "",
           staleness: data.staleness ?? {
             stale: false,
+            unavailable: false,
             reason: null,
             message: null,
             analysedCommitSha: null,

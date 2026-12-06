@@ -1,6 +1,6 @@
 import "server-only";
 import { Client as LangSmithClient } from "langsmith";
-import { traceable } from "langsmith/traceable";
+import type { TraceableConfig } from "langsmith/traceable";
 import { wrapOpenAI } from "langsmith/wrappers/openai";
 import OpenAI from "openai";
 import { serverEnv } from "@/lib/env/server";
@@ -72,49 +72,44 @@ export function getAiClient(): WrappedOpenAIClient {
 }
 
 /**
- * Wraps an async operation in a LangSmith traceable run.
- * Cache reads happen inside the wrapped function so cache hits are recorded
- * as runs with zero model calls and zero tokens.
+ * Returns typed LangSmith `traceable` options with `supabase` stripped from
+ * serialized inputs. Callers pass their concrete function directly to
+ * `traceable(fn, getAiTraceConfig(...))` so TypeScript checks all argument
+ * and return types without casts.
  */
-export function traceAiOperation<TInput, TResult>(
+export function getAiTraceConfig<Func extends (...args: never[]) => unknown>(
   name: string,
-  fn: (input: TInput) => Promise<TResult>,
   metadata?: Record<string, unknown>,
-): (input: TInput) => Promise<TResult> {
-  const tracingEnabled = isTracingConfigured();
-  const client = getLangSmithClient();
-
-  const wrapped = traceable(
-    async (payload: unknown): Promise<unknown> => fn(payload as TInput),
-    {
-      name,
-      run_type: "chain",
-      tracingEnabled,
-      client,
-      project_name: serverEnv.LANGSMITH_PROJECT,
-      metadata: {
-        model: PINNED_AI_MODEL,
-        ...metadata,
-      },
-      processInputs: (inputs) => {
-        const sanitized: Record<string, unknown> = {};
-        for (const [key, value] of Object.entries(inputs)) {
-          if (key !== "supabase") {
-            sanitized[key] = value;
-          }
-        }
-        return sanitized;
-      },
+): TraceableConfig<Func> {
+  return {
+    name,
+    run_type: "chain",
+    tracingEnabled: isTracingConfigured(),
+    client: getLangSmithClient(),
+    project_name: serverEnv.LANGSMITH_PROJECT,
+    metadata: {
+      model: PINNED_AI_MODEL,
+      ...metadata,
     },
-  );
-
-  return async (input: TInput): Promise<TResult> => {
-    try {
-      return (await wrapped(input)) as TResult;
-    } finally {
-      if (client) {
-        await client.awaitPendingTraceBatches().catch(() => undefined);
+    processInputs: (inputs) => {
+      const sanitized: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(inputs)) {
+        if (key !== "supabase" && key !== "loadContent") {
+          sanitized[key] = value;
+        }
       }
-    }
+      return sanitized;
+    },
   };
+}
+
+export async function withTraceFlush<T>(fn: () => Promise<T>): Promise<T> {
+  const client = getLangSmithClient();
+  try {
+    return await fn();
+  } finally {
+    if (client) {
+      await client.awaitPendingTraceBatches().catch(() => undefined);
+    }
+  }
 }

@@ -1,4 +1,8 @@
+import fs from "node:fs/promises";
+import path from "node:path";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { classifyFileRole, UNIDENTIFIED_ROLES } from "@/lib/ai/classify";
+import { isAiConfigured } from "@/lib/ai/client";
 import {
   DEFAULT_ADAPTERS,
   parseRepository,
@@ -52,6 +56,19 @@ export async function runAnalysisPipeline(
 
     fetched = await fetchGitHubArchive(repoUrl);
 
+    const { data: analysisRow } = await supabase
+      .from("analyses")
+      .select("project_id")
+      .eq("id", analysisId)
+      .maybeSingle<{ project_id: string }>();
+
+    if (analysisRow?.project_id) {
+      await supabase
+        .from("projects")
+        .update({ default_branch: fetched.defaultBranch })
+        .eq("id", analysisRow.project_id);
+    }
+
     currentStage = "selecting";
     await updateAnalysisStage(
       supabase,
@@ -79,6 +96,60 @@ export async function runAnalysisPipeline(
       adapters: [adapter],
     });
 
+    const aiClassifiedPaths = new Set<string>();
+    if (isAiConfigured()) {
+      const unidentified = parseResult.files
+        .filter((f) => UNIDENTIFIED_ROLES.has(f.role))
+        .slice(0, 30);
+
+      if (unidentified.length > 0) {
+        const importsByFile = new Map<string, string[]>();
+        const importedByFile = new Map<string, string[]>();
+        for (const edge of parseResult.edges) {
+          const out = importsByFile.get(edge.from) ?? [];
+          out.push(edge.to);
+          importsByFile.set(edge.from, out);
+
+          const inc = importedByFile.get(edge.to) ?? [];
+          inc.push(edge.from);
+          importedByFile.set(edge.to, inc);
+        }
+
+        const CONCURRENCY = 5;
+        for (let i = 0; i < unidentified.length; i += CONCURRENCY) {
+          const batch = unidentified.slice(i, i + CONCURRENCY);
+          const repoDir = fetched.repoDir;
+          await Promise.all(
+            batch.map(async (file) => {
+              try {
+                const content = await fs.readFile(
+                  path.join(repoDir, file.path),
+                  "utf8",
+                );
+                const result = await classifyFileRole({
+                  supabase,
+                  organizationId,
+                  analysisId,
+                  fileId: null,
+                  filePath: file.path,
+                  contentHash: file.contentHash,
+                  content,
+                  imports: importsByFile.get(file.path) ?? [],
+                  importedBy: importedByFile.get(file.path) ?? [],
+                });
+                if (result) {
+                  file.role = result.role;
+                  aiClassifiedPaths.add(file.path);
+                }
+              } catch {
+                // Role classification is best-effort and must not fail parsing.
+              }
+            }),
+          );
+        }
+      }
+    }
+
     currentStage = "storing";
     await updateAnalysisStage(
       supabase,
@@ -92,6 +163,7 @@ export async function runAnalysisPipeline(
       organizationId,
       commitSha: fetched.commitSha,
       parseResult,
+      aiClassifiedPaths,
     });
 
     return {

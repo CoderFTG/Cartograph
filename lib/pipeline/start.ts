@@ -16,13 +16,19 @@ export interface StartAnalysisResult {
 
 const PG_UNIQUE_VIOLATION = "23505";
 
+export interface StartAnalysisOptions {
+  forceReanalyse?: boolean;
+}
+
 /**
  * Starts an analysis for a public GitHub repository URL in the active organization.
  * Concurrent submissions for the same repository converge on a single non-failed
- * analysis row; failed analyses can be retried with a fresh run.
+ * analysis row; failed analyses (and completed analyses when `forceReanalyse` is
+ * true) start a fresh run.
  */
 export async function startAnalysis(
   repoUrl: string,
+  options?: StartAnalysisOptions,
 ): Promise<StartAnalysisResult> {
   const org = await requireActiveOrganization();
   if (!org.orgId) {
@@ -106,7 +112,15 @@ export async function startAnalysis(
     );
   }
 
-  if (existingAnalysis && existingAnalysis.status !== "failed") {
+  const forceReanalyse = Boolean(options?.forceReanalyse);
+  const shouldReuseExisting =
+    existingAnalysis &&
+    (forceReanalyse
+      ? existingAnalysis.status !== "completed" &&
+        existingAnalysis.status !== "failed"
+      : existingAnalysis.status !== "failed");
+
+  if (shouldReuseExisting) {
     return { analysisId: existingAnalysis.id, existing: true };
   }
 

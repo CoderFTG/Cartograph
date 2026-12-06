@@ -22,7 +22,37 @@ export type HoveredMapTarget =
   | { kind: "file"; nodeId: string; filePath: string }
   | null;
 
+export interface ExplanationStaleness {
+  stale: boolean;
+  unavailable: boolean;
+  reason: "file_changed" | "repo_advanced" | "check_unavailable" | null;
+  message: string | null;
+  analysedCommitSha: string | null;
+  latestCommitSha: string | null;
+}
+
+export interface ExplanationEntry {
+  summary: string;
+  cached: boolean;
+  model: string;
+  staleness: ExplanationStaleness;
+  assignedRole: string | null;
+}
+
+export type ExplainTarget =
+  | { kind: "file"; path: string }
+  | { kind: "folder"; folderId: string };
+
+export function getExplainKey(target: ExplainTarget): string {
+  return target.kind === "file"
+    ? `file:${target.path}`
+    : `folder:${target.folderId}`;
+}
+
 export interface MapWorkspaceState {
+  analysisId?: string;
+  repoUrl?: string;
+  tracingConfigured: boolean;
   parseResult: ParseResult;
   folded: FoldResult;
   filesByPath: Map<string, ParsedFile>;
@@ -43,14 +73,24 @@ export interface MapWorkspaceState {
   setSelectedCategory: Dispatch<SetStateAction<string | null>>;
   toggleCategory: (role: string) => void;
   selectFileFromPane: (filePath: string) => void;
+  explanations: Record<string, ExplanationEntry>;
+  explanationLoading: Record<string, boolean>;
+  explanationErrors: Record<string, string | null>;
+  requestExplanation: (target: ExplainTarget) => Promise<void>;
 }
 
 const MapWorkspaceContext = createContext<MapWorkspaceState | null>(null);
 
 export function MapWorkspaceProvider({
+  analysisId,
+  repoUrl,
+  tracingConfigured = false,
   parseResult,
   children,
 }: {
+  analysisId?: string;
+  repoUrl?: string;
+  tracingConfigured?: boolean;
   parseResult: ParseResult;
   children: ReactNode;
 }) {
@@ -64,23 +104,46 @@ export function MapWorkspaceProvider({
   const [hoveredMapTarget, setHoveredMapTarget] =
     useState<HoveredMapTarget>(null);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [explanations, setExplanations] = useState<
+    Record<string, ExplanationEntry>
+  >({});
+  const [explanationLoading, setExplanationLoading] = useState<
+    Record<string, boolean>
+  >({});
+  const [explanationErrors, setExplanationErrors] = useState<
+    Record<string, string | null>
+  >({});
+  const [roleOverrides, setRoleOverrides] = useState<Record<string, string>>(
+    {},
+  );
 
   const toggleCategory = useCallback((role: string) => {
     setSelectedCategory((prev) => (prev === role ? null : role));
   }, []);
 
+  const effectiveParseResult = useMemo(() => {
+    const keys = Object.keys(roleOverrides);
+    if (keys.length === 0) return parseResult;
+    return {
+      ...parseResult,
+      files: parseResult.files.map((f) =>
+        roleOverrides[f.path] ? { ...f, role: roleOverrides[f.path] } : f,
+      ),
+    };
+  }, [parseResult, roleOverrides]);
+
   const folded = useMemo(
-    () => foldDirectories(parseResult.files, parseResult.edges),
-    [parseResult.files, parseResult.edges],
+    () => foldDirectories(effectiveParseResult.files, effectiveParseResult.edges),
+    [effectiveParseResult.files, effectiveParseResult.edges],
   );
 
   const filesByPath = useMemo(() => {
     const map = new Map<string, ParsedFile>();
-    for (const file of parseResult.files) {
+    for (const file of effectiveParseResult.files) {
       map.set(file.path, file);
     }
     return map;
-  }, [parseResult.files]);
+  }, [effectiveParseResult.files]);
 
   const nodesById = useMemo(() => {
     const map = new Map<string, FoldedNode>();
@@ -127,9 +190,73 @@ export function MapWorkspaceProvider({
     [folded.fileToNodeId, nodesById],
   );
 
+  const requestExplanation = useCallback(
+    async (target: ExplainTarget) => {
+      if (!analysisId) return;
+      const key = getExplainKey(target);
+
+      setExplanationLoading((prev) => ({ ...prev, [key]: true }));
+      setExplanationErrors((prev) => ({ ...prev, [key]: null }));
+
+      try {
+        const res = await fetch("/api/explanations", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(
+            target.kind === "file"
+              ? { analysisId, kind: "file", path: target.path }
+              : { analysisId, kind: "folder", folderId: target.folderId },
+          ),
+        });
+
+        const data = (await res.json()) as Partial<ExplanationEntry> & {
+          error?: string;
+        };
+
+        if (!res.ok || !data.summary) {
+          throw new Error(data.error || "Failed generating explanation.");
+        }
+
+        const entry: ExplanationEntry = {
+          summary: data.summary,
+          cached: Boolean(data.cached),
+          model: data.model ?? "",
+          staleness: data.staleness ?? {
+            stale: false,
+            unavailable: false,
+            reason: null,
+            message: null,
+            analysedCommitSha: null,
+            latestCommitSha: null,
+          },
+          assignedRole: data.assignedRole ?? null,
+        };
+
+        setExplanations((prev) => ({ ...prev, [key]: entry }));
+
+        if (target.kind === "file" && entry.assignedRole) {
+          const assigned = entry.assignedRole;
+          setRoleOverrides((prev) => ({ ...prev, [target.path]: assigned }));
+        }
+      } catch (error) {
+        const message =
+          error instanceof Error
+            ? error.message
+            : "Failed generating explanation.";
+        setExplanationErrors((prev) => ({ ...prev, [key]: message }));
+      } finally {
+        setExplanationLoading((prev) => ({ ...prev, [key]: false }));
+      }
+    },
+    [analysisId],
+  );
+
   const value = useMemo<MapWorkspaceState>(
     () => ({
-      parseResult,
+      analysisId,
+      repoUrl,
+      tracingConfigured,
+      parseResult: effectiveParseResult,
       folded,
       filesByPath,
       nodesById,
@@ -149,9 +276,16 @@ export function MapWorkspaceProvider({
       setSelectedCategory,
       toggleCategory,
       selectFileFromPane,
+      explanations,
+      explanationLoading,
+      explanationErrors,
+      requestExplanation,
     }),
     [
-      parseResult,
+      analysisId,
+      repoUrl,
+      tracingConfigured,
+      effectiveParseResult,
       folded,
       filesByPath,
       nodesById,
@@ -164,6 +298,10 @@ export function MapWorkspaceProvider({
       selectedCategory,
       toggleCategory,
       selectFileFromPane,
+      explanations,
+      explanationLoading,
+      explanationErrors,
+      requestExplanation,
     ],
   );
 

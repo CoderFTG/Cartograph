@@ -8,6 +8,7 @@ import { DependencyMap } from "@/components/map/dependency-map";
 import { MapWorkspaceProvider } from "@/components/map/map-context";
 import { WorkspaceShell } from "@/components/workspace-shell";
 import { getAnalysisById, getAnalysisParseResult } from "@/lib/analyses/queries";
+import { isTracingConfigured } from "@/lib/ai/client";
 import { requireActiveOrganization } from "@/lib/auth/org";
 import { summarizeFileCategories } from "@/lib/graph/categories";
 
@@ -39,7 +40,12 @@ async function AnalysisContent({
   );
 
   return (
-    <MapWorkspaceProvider parseResult={parseResult}>
+    <MapWorkspaceProvider
+      analysisId={analysis.id}
+      repoUrl={analysis.project?.repoUrl}
+      tracingConfigured={isTracingConfigured()}
+      parseResult={parseResult}
+    >
       <WorkspaceShell
         org={org}
         leftRail={<CategoryRail categories={categories} />}

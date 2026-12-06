@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useActionState, useMemo, useState } from "react";
+import { reanalyseRepositoryAction } from "@/app/workspace/actions";
 import { getRoleMeta } from "@/lib/graph/categories";
 import {
   computeFileDetail,
@@ -15,9 +16,12 @@ import {
   type WalkDirection,
 } from "@/lib/graph/walk";
 import type { ParsedRoute } from "@/lib/parser/types";
+import { ExplanationRenderer } from "./explanation-renderer";
 import {
+  getExplainKey,
   useMapWorkspace,
   type DetailTab,
+  type ExplainTarget,
   type HoveredMapTarget,
 } from "./map/map-context";
 
@@ -232,12 +236,125 @@ function RouteTable({
   );
 }
 
-function ExplanationEmptyState() {
+function ExplanationPanel({
+  target,
+  knownPathsSet,
+  sortedPaths,
+}: {
+  target: ExplainTarget;
+  knownPathsSet: ReadonlySet<string>;
+  sortedPaths: readonly string[];
+}) {
+  const {
+    analysisId,
+    repoUrl,
+    tracingConfigured,
+    explanations,
+    explanationLoading,
+    explanationErrors,
+    requestExplanation,
+    selectFileFromPane,
+    setHoveredPaneFile,
+  } = useMapWorkspace();
+
+  const [reanalyseState, reanalyseAction, isReanalysing] = useActionState(
+    reanalyseRepositoryAction,
+    { error: null },
+  );
+
+  const key = getExplainKey(target);
+  const entry = explanations[key];
+  const isLoading = Boolean(explanationLoading[key]);
+  const error = explanationErrors[key];
+
   return (
-    <div className="p-3">
-      <div className="rounded border border-border bg-surface-muted/40 p-3">
-        <p className="text-xs text-text-muted">No explanation generated yet.</p>
+    <div className="p-3 space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <button
+          type="button"
+          disabled={!analysisId || isLoading}
+          onClick={() => void requestExplanation(target)}
+          className="px-2.5 py-1 rounded text-xs font-medium bg-accent text-white hover:bg-accent/90 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed transition-colors"
+        >
+          {isLoading ? "Explaining..." : entry ? "Refresh" : "Explain"}
+        </button>
+
+        <span
+          title={
+            tracingConfigured
+              ? "LangSmith tracing is enabled."
+              : "LANGSMITH_API_KEY is not set; calls succeed without tracing."
+          }
+          className={`font-mono text-[10px] px-1.5 py-0.5 rounded border ${
+            tracingConfigured
+              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+              : "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+          }`}
+        >
+          {tracingConfigured ? "Tracing: LangSmith" : "Tracing: unconfigured"}
+        </span>
       </div>
+
+      {entry?.staleness.stale ? (
+        <div className="rounded border border-amber-500/40 bg-amber-500/10 p-2.5 space-y-2">
+          <p className="text-[11px] leading-snug text-amber-800 dark:text-amber-200">
+            {entry.staleness.message ??
+              "This explanation is stale relative to the repository."}
+          </p>
+          {repoUrl ? (
+            <form action={reanalyseAction}>
+              <input type="hidden" name="repoUrl" value={repoUrl} />
+              <button
+                type="submit"
+                disabled={isReanalysing}
+                className="px-2 py-1 rounded text-[11px] font-medium bg-amber-600 text-white hover:bg-amber-700 disabled:opacity-50 cursor-pointer"
+              >
+                {isReanalysing ? "Starting re-analysis..." : "Re-analyse"}
+              </button>
+            </form>
+          ) : null}
+          {reanalyseState.error ? (
+            <p className="text-[11px] text-red-600 dark:text-red-400">
+              {reanalyseState.error}
+            </p>
+          ) : null}
+        </div>
+      ) : entry?.staleness.unavailable ? (
+        <div className="rounded border border-border bg-surface-muted/40 p-2 text-[11px] leading-snug text-text-muted">
+          {entry.staleness.message ??
+            "Could not verify repository freshness on GitHub."}
+        </div>
+      ) : null}
+
+      {error ? (
+        <div className="rounded border border-red-500/30 bg-red-500/10 p-2.5 text-xs text-red-700 dark:text-red-300">
+          {error}
+        </div>
+      ) : null}
+
+      {entry ? (
+        <div className="space-y-3">
+          <ExplanationRenderer
+            summary={entry.summary}
+            knownPathsSet={knownPathsSet}
+            sortedPaths={sortedPaths}
+            onSelectFile={selectFileFromPane}
+            onHoverFile={setHoveredPaneFile}
+          />
+          <div className="pt-2 border-t border-border flex items-center justify-between gap-2 font-mono text-[10px] text-text-subtle">
+            <span className="truncate">{entry.model}</span>
+            <span>{entry.cached ? "cached" : "live"}</span>
+          </div>
+        </div>
+      ) : !isLoading ? (
+        <div className="rounded border border-border bg-surface-muted/40 p-3">
+          <p className="text-xs text-text-muted leading-relaxed">
+            {target.kind === "file"
+              ? "Click Explain to describe this file in the context of its real imports and dependents."
+              : "Click Explain to summarize what lives in this folder and why other files depend on it."}
+          </p>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -270,6 +387,14 @@ export function DetailPane() {
     () => computeRepoSummary(parseResult),
     [parseResult],
   );
+
+  const { knownPathsSet, sortedPaths } = useMemo(() => {
+    const paths = parseResult.files.map((f) => f.path);
+    return {
+      knownPathsSet: new Set(paths),
+      sortedPaths: [...paths].sort((a, b) => b.length - a.length),
+    };
+  }, [parseResult.files]);
 
   const repoInsights = useMemo(
     () => computeRepoInsights(parseResult.files, parseResult.edges),
@@ -653,7 +778,11 @@ export function DetailPane() {
         />
 
         {activeTab === "explanation" ? (
-          <ExplanationEmptyState />
+          <ExplanationPanel
+            target={{ kind: "file", path: currentFilePath }}
+            knownPathsSet={knownPathsSet}
+            sortedPaths={sortedPaths}
+          />
         ) : activeTab === "routes" ? (
           <div className="p-3 space-y-2">
             <RouteTable
@@ -940,7 +1069,11 @@ export function DetailPane() {
         />
 
         {activeTab === "explanation" ? (
-          <ExplanationEmptyState />
+          <ExplanationPanel
+            target={{ kind: "folder", folderId: node.id }}
+            knownPathsSet={knownPathsSet}
+            sortedPaths={sortedPaths}
+          />
         ) : activeTab === "routes" ? (
           <div className="p-3 space-y-2">
             <RouteTable

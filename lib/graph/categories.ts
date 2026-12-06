@@ -12,6 +12,7 @@ const ROLE_PALETTE: Record<string, { label: string; color: string }> = {
   hook: { label: "Hooks", color: "#0891b2" },
   context: { label: "Contexts", color: "#0d9488" },
   lib: { label: "Lib", color: "#64748b" },
+  util: { label: "Utils", color: "#64748b" },
   config: { label: "Config", color: "#78716c" },
 
   // NestJS & Express

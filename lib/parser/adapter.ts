@@ -13,6 +13,7 @@ export interface FileClassificationInput {
   exportCount: number;
   reExportCount: number;
   hasDefaultExport: boolean;
+  exportedNames?: string[];
   sourceFile?: SourceFile;
 }
 

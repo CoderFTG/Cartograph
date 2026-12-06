@@ -6,8 +6,11 @@ export type {
   FrameworkAdapter,
   RouteExtractionInput,
 } from "./adapter";
+export { extractCommonJsExports } from "./commonjs";
+export type { CommonJsExportInfo } from "./commonjs";
 export {
   DEFAULT_ADAPTERS,
+  expressAdapter,
   nestjsAdapter,
   nextjsAdapter,
   reactAdapter,

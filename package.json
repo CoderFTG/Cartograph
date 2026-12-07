@@ -7,11 +7,15 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "parse": "tsx lib/parser/cli.ts"
+    "parse": "tsx lib/parser/cli.ts",
+    "eval:invented-paths": "tsx --conditions=react-server evals/invented-paths.ts",
+    "eval:role-accuracy": "tsx --conditions=react-server evals/role-accuracy.ts",
+    "eval:prompt-versions": "tsx --conditions=react-server evals/prompt-versions.ts"
   },
   "dependencies": {
     "@clerk/nextjs": "^7.11.0",
     "@dagrejs/dagre": "^3.1.4",
+    "@next/env": "16.4.6",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.109.0",
     "@xyflow/react": "^13.0.3",

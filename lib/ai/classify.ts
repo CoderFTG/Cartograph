@@ -64,6 +64,35 @@ export interface ClassifyFileRoleResult {
   cached: boolean;
 }
 
+export function buildClassifyRoleMessages(input: {
+  filePath: string;
+  imports: string[];
+  importedBy: string[];
+  content: string;
+}): Array<{ role: "system" | "user"; content: string }> {
+  return [
+    {
+      role: "system",
+      content: [
+        "Classify the architectural role of this source file.",
+        "Reply with EXACTLY ONE word from this list: service, repository, model, util, config, component, hook.",
+        "Never reply with page, route, controller, or any other word.",
+      ].join(" "),
+    },
+    {
+      role: "user",
+      content: [
+        `File: ${input.filePath}`,
+        `Imports: ${input.imports.length > 0 ? input.imports.slice(0, 20).join(", ") : "none"}`,
+        `Imported by: ${input.importedBy.length > 0 ? input.importedBy.slice(0, 20).join(", ") : "none"}`,
+        "",
+        "Source:",
+        input.content.slice(0, 8000),
+      ].join("\n"),
+    },
+  ];
+}
+
 async function classifyFileRoleImpl(
   input: ClassifyFileRoleInput,
 ): Promise<ClassifyFileRoleResult | null> {
@@ -106,27 +135,12 @@ async function classifyFileRoleImpl(
     model: PINNED_AI_MODEL,
     temperature: 0,
     max_tokens: 16,
-    messages: [
-      {
-        role: "system",
-        content: [
-          "Classify the architectural role of this source file.",
-          "Reply with EXACTLY ONE word from this list: service, repository, model, util, config, component, hook.",
-          "Never reply with page, route, controller, or any other word.",
-        ].join(" "),
-      },
-      {
-        role: "user",
-        content: [
-          `File: ${input.filePath}`,
-          `Imports: ${input.imports.length > 0 ? input.imports.slice(0, 20).join(", ") : "none"}`,
-          `Imported by: ${input.importedBy.length > 0 ? input.importedBy.slice(0, 20).join(", ") : "none"}`,
-          "",
-          "Source:",
-          content.slice(0, 8000),
-        ].join("\n"),
-      },
-    ],
+    messages: buildClassifyRoleMessages({
+      filePath: input.filePath,
+      imports: input.imports,
+      importedBy: input.importedBy,
+      content,
+    }),
   });
 
   const rawAnswer = completion.choices[0]?.message?.content ?? "";

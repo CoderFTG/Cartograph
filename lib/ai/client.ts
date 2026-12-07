@@ -24,7 +24,7 @@ export function isAiConfigured(): boolean {
 
 let cachedLangSmithClient: LangSmithClient | null = null;
 
-function getLangSmithClient(): LangSmithClient | undefined {
+export function getLangSmithClient(): LangSmithClient | undefined {
   if (!serverEnv.LANGSMITH_API_KEY) {
     return undefined;
   }

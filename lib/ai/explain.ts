@@ -27,7 +27,7 @@ function normalizePathRef(raw: string): string {
   return raw.replace(/^\.\//, "").replace(/^\/+/, "");
 }
 
-function findAbsentFileReferences(
+export function findAbsentFileReferences(
   summary: string,
   allowedPaths: ReadonlySet<string>,
 ): string[] {
@@ -129,6 +129,38 @@ export interface ExplanationOutput {
   model: string;
 }
 
+export function buildFileExplanationMessages(input: {
+  filePath: string;
+  role: string;
+  imports: string[];
+  importedBy: string[];
+  content: string;
+}): Array<{ role: "system" | "user"; content: string }> {
+  return [
+    {
+      role: "system",
+      content: [
+        "You explain a single source file in a codebase for a developer inspecting a dependency map.",
+        "Explain what the file does and how it fits between the files it imports and the files that import it.",
+        "Keep it concise (2-3 short paragraphs or 1 short paragraph + a few bullets) for a narrow 340px inspector pane.",
+        FORMATTING_RULES,
+      ].join("\n\n"),
+    },
+    {
+      role: "user",
+      content: [
+        `File: ${input.filePath}`,
+        `Role: ${input.role}`,
+        `Imports (${input.imports.length}): ${input.imports.length > 0 ? input.imports.join(", ") : "none"}`,
+        `Imported by (${input.importedBy.length}): ${input.importedBy.length > 0 ? input.importedBy.join(", ") : "none"}`,
+        "",
+        "Source:",
+        input.content.slice(0, MAX_PROMPT_SOURCE_CHARS),
+      ].join("\n"),
+    },
+  ];
+}
+
 async function explainFileImpl(
   input: ExplainFileInput,
 ): Promise<ExplanationOutput> {
@@ -167,29 +199,13 @@ async function explainFileImpl(
   ]);
 
   const summary = await generateValidatedExplanation(
-    [
-      {
-        role: "system",
-        content: [
-          "You explain a single source file in a codebase for a developer inspecting a dependency map.",
-          "Explain what the file does and how it fits between the files it imports and the files that import it.",
-          "Keep it concise (2-3 short paragraphs or 1 short paragraph + a few bullets) for a narrow 340px inspector pane.",
-          FORMATTING_RULES,
-        ].join("\n\n"),
-      },
-      {
-        role: "user",
-        content: [
-          `File: ${input.filePath}`,
-          `Role: ${input.role}`,
-          `Imports (${input.imports.length}): ${input.imports.length > 0 ? input.imports.join(", ") : "none"}`,
-          `Imported by (${input.importedBy.length}): ${input.importedBy.length > 0 ? input.importedBy.join(", ") : "none"}`,
-          "",
-          "Source:",
-          content.slice(0, MAX_PROMPT_SOURCE_CHARS),
-        ].join("\n"),
-      },
-    ],
+    buildFileExplanationMessages({
+      filePath: input.filePath,
+      role: input.role,
+      imports: input.imports,
+      importedBy: input.importedBy,
+      content,
+    }),
     allowedPaths,
   );
 

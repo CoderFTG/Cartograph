@@ -62,15 +62,22 @@ function extractAllowedPathsFromInputs(
   if (runName === "explain_folder") {
     const files = Array.isArray(inputs.files)
       ? inputs.files
-          .map((f) =>
-            f && typeof f === "object" && "path" in f
-              ? (f as { path?: unknown }).path
-              : null,
+          .filter(
+            (f): f is { path: string; fanIn?: unknown } =>
+              Boolean(f) &&
+              typeof f === "object" &&
+              typeof (f as { path?: unknown }).path === "string",
           )
-          .filter((p): p is string => typeof p === "string")
+          .map((f) => ({
+            path: f.path,
+            fanIn: typeof f.fanIn === "number" ? f.fanIn : 0,
+          }))
+          .sort((a, b) => b.fanIn - a.fanIn || a.path.localeCompare(b.path))
+          .slice(0, 60)
+          .map((f) => f.path)
       : [];
-    const incomingFrom = asStringArray(inputs.incomingFrom);
-    const outgoingTo = asStringArray(inputs.outgoingTo);
+    const incomingFrom = asStringArray(inputs.incomingFrom).slice(0, 30);
+    const outgoingTo = asStringArray(inputs.outgoingTo).slice(0, 30);
     return [...files, ...incomingFrom, ...outgoingTo];
   }
 
@@ -258,14 +265,27 @@ async function runDatasetEvaluation(): Promise<void> {
     datasetName: INVENTED_PATHS_DATASET_NAME,
   });
 
-  if (!hasDataset) {
-    const dataset = await client.createDataset(INVENTED_PATHS_DATASET_NAME, {
-      description:
-        "Deterministic set-membership check for invented file paths in explanations.",
+  let needsPopulate = !hasDataset;
+  let datasetId: string | undefined;
+
+  if (hasDataset) {
+    const existing = await client.readDataset({
+      datasetName: INVENTED_PATHS_DATASET_NAME,
     });
+    datasetId = existing.id;
+    needsPopulate = (existing.example_count ?? 0) === 0;
+  }
+
+  if (needsPopulate) {
+    const targetDataset = datasetId
+      ? { id: datasetId }
+      : await client.createDataset(INVENTED_PATHS_DATASET_NAME, {
+          description:
+            "Deterministic set-membership check for invented file paths in explanations.",
+        });
 
     await client.createExamples({
-      datasetId: dataset.id,
+      datasetId: targetDataset.id,
       inputs: [
         {
           summary:
@@ -274,12 +294,24 @@ async function runDatasetEvaluation(): Promise<void> {
         },
         {
           summary:
+            "`app/(auth)/login/page.tsx` renders the sign-in form and delegates to `lib/ai/client.ts`.",
+          allowedPaths: ["app/(auth)/login/page.tsx", "lib/ai/client.ts"],
+        },
+        {
+          summary:
             "`lib/ai/client.ts` reads configuration from `lib/env/server.ts` and `lib/ai/nonexistent-helper.ts`.",
           allowedPaths: ["lib/ai/client.ts", "lib/env/server.ts"],
+        },
+        {
+          summary:
+            "This route calls `app/(ghost)/missing/page.tsx` and `app/api/[id]/route.mts`.",
+          allowedPaths: ["lib/ai/client.ts"],
         },
       ],
       outputs: [
         { expectedNoInventedPaths: true },
+        { expectedNoInventedPaths: true },
+        { expectedNoInventedPaths: false },
         { expectedNoInventedPaths: false },
       ],
     });

@@ -15,6 +15,7 @@
   "dependencies": {
     "@clerk/nextjs": "^7.11.0",
     "@dagrejs/dagre": "^3.1.4",
+    "@next/env": "16.4.6",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.109.0",
     "@xyflow/react": "^13.0.3",

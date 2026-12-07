@@ -21,7 +21,7 @@ const FORMATTING_RULES = [
 ].join("\n");
 
 const FILE_PATH_REF_RE =
-  /(?:^|[\s(`"'[\{,:;])((?:\.\/|\/)?[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+\.(?:[jt]sx?|mjs|cjs|json|css|scss|sql|md|ya?ml))(?=[\s)`"'\]\},.:;!?]|$)/g;
+  /(?:^|[\s(`"'[\{,:;])((?:\.\/|\/)?[A-Za-z0-9_.()[\]-]+(?:\/[A-Za-z0-9_.()[\]-]+)+\.(?:[cm]?[jt]sx?|json|css|scss|sql|md|ya?ml))(?=[\s)`"'\]\},.:;!?]|$)/g;
 
 function normalizePathRef(raw: string): string {
   return raw.replace(/^\.\//, "").replace(/^\/+/, "");

@@ -73,11 +73,15 @@ async function ensurePromptVersionsDataset(rebuild: boolean): Promise<void> {
   });
 
   if (exists && !rebuild) {
-    return;
-  }
-
-  if (exists) {
-    await client.deleteDataset({ datasetName: PROMPT_VERSIONS_DATASET_NAME });
+    const existing = await client.readDataset({
+      datasetName: PROMPT_VERSIONS_DATASET_NAME,
+    });
+    if ((existing.example_count ?? 0) > 0) {
+      return;
+    }
+    console.log(
+      `Existing dataset "${PROMPT_VERSIONS_DATASET_NAME}" is empty; rebuilding...`,
+    );
   }
 
   const parsed = parseRepository(process.cwd());
@@ -117,6 +121,10 @@ async function ensurePromptVersionsDataset(rebuild: boolean): Promise<void> {
 
   if (inputs.length === 0) {
     throw new Error("Could not collect any sample files for prompt-versions dataset.");
+  }
+
+  if (exists) {
+    await client.deleteDataset({ datasetName: PROMPT_VERSIONS_DATASET_NAME });
   }
 
   const dataset = await client.createDataset(PROMPT_VERSIONS_DATASET_NAME, {
@@ -183,13 +191,14 @@ async function judgeSpecificityAndUsefulness(args: {
   );
 
   const raw = completion.choices[0]?.message?.content?.trim() ?? "";
-  let numeric = 3;
+  let numeric: number | null = null;
   let reason = raw;
   try {
     const cleaned = raw.replace(/^```json\s*/i, "").replace(/```$/, "").trim();
     const parsed = JSON.parse(cleaned) as { score?: unknown; reason?: unknown };
     if (
       typeof parsed.score === "number" &&
+      Number.isFinite(parsed.score) &&
       parsed.score >= 1 &&
       parsed.score <= 5
     ) {
@@ -203,6 +212,12 @@ async function judgeSpecificityAndUsefulness(args: {
     if (match) {
       numeric = Number.parseInt(match[1], 10);
     }
+  }
+
+  if (numeric === null) {
+    throw new Error(
+      `Judge returned no valid 1-5 score for "${filePath}" (raw: ${raw || "<empty>"}).`,
+    );
   }
 
   return {
@@ -297,16 +312,25 @@ async function runPromptExperiment(
 
   let count = 0;
   let pathSum = 0;
+  let pathCount = 0;
   let specSum = 0;
+  let specCount = 0;
 
   for (const row of results.results) {
+    if (row.run.error) {
+      throw new Error(
+        `Experiment "${version}" failed on run ${row.run.id}: ${row.run.error}`,
+      );
+    }
     count += 1;
     for (const res of row.evaluationResults.results) {
       if (res.key === INVENTED_PATHS_FEEDBACK_KEY && typeof res.score === "number") {
         pathSum += res.score;
+        pathCount += 1;
       }
       if (res.key === "specificity_and_usefulness" && typeof res.score === "number") {
         specSum += res.score;
+        specCount += 1;
       }
     }
   }
@@ -314,8 +338,8 @@ async function runPromptExperiment(
   return {
     version,
     count,
-    noInventedPathsAvg: count > 0 ? pathSum / count : 0,
-    specificityAvg: count > 0 ? specSum / count : 0,
+    noInventedPathsAvg: pathCount > 0 ? pathSum / pathCount : 0,
+    specificityAvg: specCount > 0 ? specSum / specCount : 0,
   };
 }
 

@@ -1,3 +1,12 @@
+function isRateLimitError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "status" in error &&
+    error.status === 429
+  );
+}
+
 /**
  * Retries transient 429 rate-limit responses from the model API during batch eval runs.
  */
@@ -11,12 +20,7 @@ export async function withRateLimitRetry<T>(
       return await fn();
     } catch (error) {
       attempt += 1;
-      const isRateLimit =
-        error instanceof Error &&
-        (error.message.includes("429") ||
-          (error as { status?: number }).status === 429);
-
-      if (!isRateLimit || attempt >= maxAttempts) {
+      if (!isRateLimitError(error) || attempt >= maxAttempts) {
         throw error;
       }
 

@@ -1,5 +1,7 @@
 import "./load-env";
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { evaluate, type EvaluationResult } from "langsmith/evaluation";
@@ -139,15 +141,15 @@ async function ensureRoleDataset(options: {
     );
   }
 
-  if (exists) {
-    await client.deleteDataset({ datasetName: ROLE_ACCURACY_DATASET_NAME });
-  }
-
   const examples = await buildRoleDatasetExamples(options.sources);
   if (examples.length < MIN_DATASET_SIZE) {
     throw new Error(
       `Only found ${examples.length} files with conventional roles in [${ALLOWED_AI_ROLES.join(", ")}]. Need at least ${MIN_DATASET_SIZE}. Pass additional repos via --sources.`,
     );
+  }
+
+  if (exists) {
+    await client.deleteDataset({ datasetName: ROLE_ACCURACY_DATASET_NAME });
   }
 
   const dataset = await client.createDataset(ROLE_ACCURACY_DATASET_NAME, {
@@ -177,29 +179,63 @@ async function runRoleAccuracyEval(): Promise<void> {
 
   const aiClient = getAiClient();
 
+  const cacheDir = path.join(os.tmpdir(), "cartograph-role-eval-cache");
+  await fs.mkdir(cacheDir, { recursive: true });
+
   const results = await evaluate(
     async (inputs: RoleExampleInput) => {
+      const messages = buildClassifyRoleMessages({
+        filePath: inputs.filePath,
+        imports: inputs.imports ?? [],
+        importedBy: inputs.importedBy ?? [],
+        content: inputs.content ?? "",
+      });
+      const cacheKey = createHash("sha256")
+        .update(JSON.stringify({ model: PINNED_AI_MODEL, messages }), "utf8")
+        .digest("hex");
+      const cachePath = path.join(cacheDir, `${cacheKey}.json`);
+
+      try {
+        const cachedRaw = await fs.readFile(cachePath, "utf8");
+        const cached = JSON.parse(cachedRaw) as {
+          predictedRole?: unknown;
+          rawAnswer?: unknown;
+        };
+        if (
+          typeof cached.predictedRole === "string" &&
+          typeof cached.rawAnswer === "string"
+        ) {
+          return {
+            predictedRole: cached.predictedRole,
+            rawAnswer: cached.rawAnswer,
+            cached: true,
+          };
+        }
+      } catch {
+        // Cache miss; proceed to model call.
+      }
+
       await new Promise((resolve) => setTimeout(resolve, 1000));
       const completion = await withRateLimitRetry(() =>
         aiClient.chat.completions.create({
           model: PINNED_AI_MODEL,
           temperature: 0,
           max_tokens: 16,
-          messages: buildClassifyRoleMessages({
-            filePath: inputs.filePath,
-            imports: inputs.imports ?? [],
-            importedBy: inputs.importedBy ?? [],
-            content: inputs.content ?? "",
-          }),
+          messages,
         }),
       );
 
       const rawAnswer = completion.choices[0]?.message?.content ?? "";
-      const predictedRole = parseAllowedAiRole(rawAnswer);
-      return {
-        predictedRole: predictedRole ?? "invalid",
+      const predictedRole = parseAllowedAiRole(rawAnswer) ?? "invalid";
+      const result = {
+        predictedRole,
         rawAnswer: rawAnswer.trim(),
       };
+      await fs
+        .writeFile(cachePath, JSON.stringify(result), "utf8")
+        .catch(() => undefined);
+
+      return { ...result, cached: false };
     },
     {
       data: ROLE_ACCURACY_DATASET_NAME,
@@ -239,15 +275,21 @@ async function runRoleAccuracyEval(): Promise<void> {
 
   let total = 0;
   let correct = 0;
+  let incomplete = 0;
   const byRole = new Map<string, { total: number; correct: number }>();
 
   for (const row of results.results) {
+    const score = row.evaluationResults.results[0]?.score;
+    if (row.run.error || typeof score !== "number") {
+      incomplete += 1;
+      continue;
+    }
+
     total += 1;
     const expected =
       typeof row.example.outputs?.expectedRole === "string"
         ? row.example.outputs.expectedRole
         : "unknown";
-    const score = row.evaluationResults.results[0]?.score ?? 0;
     if (score === 1) {
       correct += 1;
     }
@@ -265,6 +307,12 @@ async function runRoleAccuracyEval(): Promise<void> {
   )) {
     const rolePct = ((stats.correct / stats.total) * 100).toFixed(1);
     console.log(`  - ${role}: ${stats.correct}/${stats.total} (${rolePct}%)`);
+  }
+
+  if (incomplete > 0) {
+    throw new Error(
+      `Role accuracy evaluation incomplete: ${incomplete} example(s) failed or had no score.`,
+    );
   }
 }
 

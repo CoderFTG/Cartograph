@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { verifyAgentCredential } from "@/lib/agent/credential";
 import {
+  AgentSnapshotLimitError,
   executeAgentTool,
   getAgentAnalysisParseResult,
   type AgentToolName,
@@ -105,6 +106,9 @@ export async function POST(request: Request) {
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Failed executing agent tool.";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json(
+      { error: message },
+      { status: err instanceof AgentSnapshotLimitError ? 413 : 500 },
+    );
   }
 }

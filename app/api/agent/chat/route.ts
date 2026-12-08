@@ -14,6 +14,13 @@ interface ChatRequestBody {
   } | null;
 }
 
+const AGENT_THREAD_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isAgentThreadId(value: unknown): value is string {
+  return typeof value === "string" && AGENT_THREAD_ID_PATTERN.test(value);
+}
+
 export type AgentStreamEvent =
   | { type: "thread"; threadId: string }
   | {
@@ -151,6 +158,12 @@ export async function POST(request: Request) {
       { status: 400 },
     );
   }
+  if (body.threadId && !isAgentThreadId(body.threadId)) {
+    return NextResponse.json(
+      { error: "threadId must be a valid agent thread ID." },
+      { status: 400 },
+    );
+  }
 
   const analysis = await getAnalysisById(body.analysisId);
   if (!analysis || analysis.status !== "completed") {
@@ -199,9 +212,9 @@ export async function POST(request: Request) {
     }
 
     const threadJson = (await threadRes.json()) as { thread_id?: string };
-    if (!threadJson.thread_id) {
+    if (!isAgentThreadId(threadJson.thread_id)) {
       return NextResponse.json(
-        { error: "Agent service did not return a thread_id." },
+        { error: "Agent service did not return a valid thread_id." },
         { status: 502 },
       );
     }
@@ -214,22 +227,25 @@ export async function POST(request: Request) {
 
   let runRes: Response;
   try {
-    runRes = await fetch(`${agentBaseUrl}/threads/${threadId}/runs/stream`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        assistant_id: "cartograph",
-        input: {
-          messages: [{ role: "user", content: userContent }],
-        },
-        config: {
-          configurable: {
-            cartographToken: credential,
+    runRes = await fetch(
+      `${agentBaseUrl}/threads/${encodeURIComponent(threadId)}/runs/stream`,
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          assistant_id: "cartograph",
+          input: {
+            messages: [{ role: "user", content: userContent }],
           },
-        },
-        stream_mode: ["messages-tuple", "updates"],
-      }),
-    });
+          config: {
+            configurable: {
+              cartographToken: credential,
+            },
+          },
+          stream_mode: ["messages-tuple", "updates"],
+        }),
+      },
+    );
   } catch {
     return NextResponse.json(
       {

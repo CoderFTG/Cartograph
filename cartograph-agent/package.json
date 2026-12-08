@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "mda dev || set MDA_LOCAL_DEV=1&& cd .mda/dev && npx @langchain/langgraph-cli dev --no-browser --port 2024"
+    "dev": "mda dev || node -e \"process.env.MDA_LOCAL_DEV = '1'; process.chdir('.mda/dev'); require('node:child_process').execSync('npx @langchain/langgraph-cli dev --no-browser --port 2024', { stdio: 'inherit' })\""
   },
   "description": "A Managed Deep Agent project.",
   "dependencies": {

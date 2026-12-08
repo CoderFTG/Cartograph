@@ -9,10 +9,6 @@ export type CartographToolName =
   | "routes";
 
 function readToken(runtime: ToolRuntime): string | null {
-  const fromConfig = runtime.config?.configurable?.cartographToken;
-  if (typeof fromConfig === "string" && fromConfig.length > 0) {
-    return fromConfig;
-  }
   const fromRoot = runtime.configurable?.cartographToken;
   if (typeof fromRoot === "string" && fromRoot.length > 0) {
     return fromRoot;
@@ -22,7 +18,9 @@ function readToken(runtime: ToolRuntime): string | null {
 
 function getApiBaseUrl(): string {
   const raw = process.env.CARTOGRAPH_API_URL?.trim();
-  if (!raw) return "http://localhost:3000";
+  if (!raw) {
+    throw new Error("CARTOGRAPH_API_URL is required to call the Cartograph API.");
+  }
   return raw.replace(/\/+$/, "");
 }
 
@@ -43,11 +41,9 @@ export async function callCartographTool(
     });
   }
 
-  const url = `${getApiBaseUrl()}/api/agent/tools`;
-
   let response: Response;
   try {
-    response = await fetch(url, {
+    response = await fetch(`${getApiBaseUrl()}/api/agent/tools`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

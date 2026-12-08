@@ -157,6 +157,12 @@ whole authorization layer. The distinction matters: signing in from a different
 organization should show the first one's rows are not hidden by the interface
 but absent from the query.
 
+The agent snapshot RPC is the exception: it is not executable by client roles.
+Only the Cartograph server's credential-verifying tool route can call it with
+the server-only `service_role` key, after checking a short-lived credential
+scoped to one analysis and organization. The agent service and browser never
+receive that key; this remains a weaker boundary than claim-level RLS.
+
 **Row-level security is on by default, not per table.** An agent is writing
 these migrations, and the two failure modes are not symmetrical. A table with
 security enabled and no policy yet returns nothing, which is visible. A table

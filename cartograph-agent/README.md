@@ -145,12 +145,24 @@ Agent memory and thread history are not recoverable afterwards.
 
 ## Environment
 
+Set `CARTOGRAPH_API_URL` to the reachable base URL of the Cartograph app. Use
+`http://localhost:3000` with `mda dev`; hosted deployments must set the app's
+publicly reachable URL in their deployment environment. Tool calls fail rather
+than falling back to the agent server's own `localhost`.
+
 `mda deploy` loads `.env`, uses `LANGSMITH_API_KEY` for LangSmith, and forwards
 model provider keys such as `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` as deployment
 secrets. Provider keys must be in `.env` or configured as LangSmith workspace
 secrets — a value exported in your shell is not read. Set
 `LANGSMITH_WORKSPACE_ID` or pass `--workspace-id` if your LangSmith API key
 requires a workspace selection.
+
+The Cartograph app server also requires `SUPABASE_SERVICE_ROLE_KEY` for its
+agent snapshot RPC. Keep this key in the app server environment only; the
+agent tool endpoint verifies its short-lived analysis credential before using
+it, and the RPC is not executable by `anon` or `authenticated` clients.
+Snapshots exceeding 5,000 rows in any collection return an error rather than
+partial graph data.
 
 To keep separate settings per environment, pass `--env-file` to `mda dev`,
 `mda chat`, `mda deploy`, `mda delete`, `mda logs` or `mda connections` in

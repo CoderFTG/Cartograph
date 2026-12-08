@@ -25,6 +25,7 @@ export type AgentToolName =
   | "routes";
 
 interface SnapshotPayload {
+  error?: string;
   analysis: {
     id: string;
     status: string;
@@ -40,21 +41,49 @@ interface SnapshotPayload {
   routes: RawRouteRow[];
 }
 
+const MAX_SNAPSHOT_ROWS = 5_000;
+const SNAPSHOT_CACHE_TTL_MS = 5 * 60 * 1_000;
+const SNAPSHOT_CACHE_MAX_ENTRIES = 4;
+
+interface SnapshotCacheEntry {
+  expiresAt: number;
+  result: Promise<ParseResult | null>;
+}
+
+const snapshotCache = new Map<string, SnapshotCacheEntry>();
+
 export type ToolExecutionResult =
   | { ok: true; data: unknown }
   | { ok: false; status: number; error: string };
 
+export class AgentSnapshotLimitError extends Error {
+  constructor() {
+    super(
+      `Analysis exceeds the agent snapshot limit of ${MAX_SNAPSHOT_ROWS} rows per collection.`,
+    );
+    this.name = "AgentSnapshotLimitError";
+  }
+}
+
 /**
- * Reads a single completed analysis snapshot via the scoped read-only Postgres
- * RPC using only the publishable key (no Clerk session, no service_role key).
+ * Loads a completed analysis snapshot after the API route verifies the scoped
+ * agent credential. The RPC is available only to the server's service_role.
  */
-export async function getAgentAnalysisParseResult(
+async function loadAgentAnalysisParseResult(
   analysisId: string,
   organizationId: string,
 ): Promise<ParseResult | null> {
+  const serviceRoleKey = serverEnv.SUPABASE_SERVICE_ROLE_KEY;
+  if (!serviceRoleKey) {
+    throw new Error(
+      "Missing required server environment variable: SUPABASE_SERVICE_ROLE_KEY.",
+    );
+  }
+
   const supabase = createClient(
     serverEnv.NEXT_PUBLIC_SUPABASE_URL,
-    serverEnv.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+    serviceRoleKey,
+    { auth: { autoRefreshToken: false, persistSession: false } },
   );
 
   const { data, error } = await supabase
@@ -66,6 +95,10 @@ export async function getAgentAnalysisParseResult(
 
   if (error) {
     throw new Error(`Failed loading agent analysis snapshot: ${error.message}`);
+  }
+
+  if (data?.error === "analysis_exceeds_agent_snapshot_limit") {
+    throw new AgentSnapshotLimitError();
   }
 
   if (!data || !data.analysis) {
@@ -82,6 +115,47 @@ export async function getAgentAnalysisParseResult(
     edgeRows: data.edges ?? [],
     routeRows: data.routes ?? [],
   });
+}
+
+export async function getAgentAnalysisParseResult(
+  analysisId: string,
+  organizationId: string,
+): Promise<ParseResult | null> {
+  const now = Date.now();
+  for (const [key, entry] of snapshotCache) {
+    if (entry.expiresAt <= now) snapshotCache.delete(key);
+  }
+
+  const cacheKey = JSON.stringify([organizationId, analysisId]);
+  const cached = snapshotCache.get(cacheKey);
+  if (cached) {
+    snapshotCache.delete(cacheKey);
+    snapshotCache.set(cacheKey, cached);
+    return cached.result;
+  }
+
+  const entry: SnapshotCacheEntry = {
+    expiresAt: now + SNAPSHOT_CACHE_TTL_MS,
+    result: loadAgentAnalysisParseResult(analysisId, organizationId),
+  };
+  snapshotCache.set(cacheKey, entry);
+  if (snapshotCache.size > SNAPSHOT_CACHE_MAX_ENTRIES) {
+    const oldestKey = snapshotCache.keys().next().value;
+    if (oldestKey) snapshotCache.delete(oldestKey);
+  }
+
+  try {
+    const result = await entry.result;
+    if (!result && snapshotCache.get(cacheKey) === entry) {
+      snapshotCache.delete(cacheKey);
+    }
+    return result;
+  } catch (error) {
+    if (snapshotCache.get(cacheKey) === entry) {
+      snapshotCache.delete(cacheKey);
+    }
+    throw error;
+  }
 }
 
 function clampInt(value: unknown, fallback: number, min: number, max: number): number {

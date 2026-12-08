@@ -1,6 +1,7 @@
 -- Phase 12: Scoped read-only snapshot RPC for the Cartograph agent tool surface.
--- Reads a single completed analysis and its graph rows for a verified
--- (analysis_id, organization_id) pair without requiring a service_role key.
+-- Reads a bounded completed analysis snapshot for a verified
+-- (analysis_id, organization_id) pair. Only the HMAC-verifying server route
+-- calls this SECURITY DEFINER function using its service_role credential.
 
 create or replace function public.get_agent_analysis_snapshot(
   p_analysis_id uuid,
@@ -13,6 +14,7 @@ security definer
 set search_path = public, pg_temp
 as $$
 declare
+  v_max_rows integer := 5000;
   v_analysis jsonb;
   v_files jsonb;
   v_file_roles jsonb;
@@ -41,6 +43,16 @@ begin
 
   select coalesce(
     jsonb_agg(
+      page.row_data
+      order by page.path asc, page.id asc
+    ),
+    '[]'::jsonb
+  )
+  into v_files
+  from (
+    select
+      f.path,
+      f.id,
       jsonb_build_object(
         'id', f.id,
         'path', f.path,
@@ -50,64 +62,100 @@ begin
         'content_hash', f.content_hash,
         'fan_in', f.fan_in,
         'fan_out', f.fan_out
-      )
-      order by f.path asc, f.id asc
-    ),
-    '[]'::jsonb
-  )
-  into v_files
-  from public.files f
-  where f.analysis_id = p_analysis_id
-    and f.organization_id = p_organization_id;
+      ) as row_data
+    from public.files f
+    where f.analysis_id = p_analysis_id
+      and f.organization_id = p_organization_id
+    order by f.path asc, f.id asc
+    limit v_max_rows + 1
+  ) page;
+
+  if jsonb_array_length(v_files) > v_max_rows then
+    return jsonb_build_object('error', 'analysis_exceeds_agent_snapshot_limit');
+  end if;
 
   select coalesce(
     jsonb_agg(
-      jsonb_build_object(
-        'file_id', fr.file_id,
-        'role', fr.role
-      )
-      order by fr.id asc
+      page.row_data
+      order by page.id asc
     ),
     '[]'::jsonb
   )
   into v_file_roles
-  from public.file_roles fr
-  where fr.analysis_id = p_analysis_id
-    and fr.organization_id = p_organization_id;
+  from (
+    select
+      fr.id,
+      jsonb_build_object(
+        'file_id', fr.file_id,
+        'role', fr.role
+      ) as row_data
+    from public.file_roles fr
+    where fr.analysis_id = p_analysis_id
+      and fr.organization_id = p_organization_id
+    order by fr.id asc
+    limit v_max_rows + 1
+  ) page;
+
+  if jsonb_array_length(v_file_roles) > v_max_rows then
+    return jsonb_build_object('error', 'analysis_exceeds_agent_snapshot_limit');
+  end if;
 
   select coalesce(
     jsonb_agg(
+      page.row_data
+      order by page.id asc
+    ),
+    '[]'::jsonb
+  )
+  into v_edges
+  from (
+    select
+      e.id,
       jsonb_build_object(
         'source_file_id', e.source_file_id,
         'target_file_id', e.target_file_id,
         'kind', e.kind,
         'resolved', e.resolved
-      )
-      order by e.id asc
-    ),
-    '[]'::jsonb
-  )
-  into v_edges
-  from public.edges e
-  where e.analysis_id = p_analysis_id
-    and e.organization_id = p_organization_id
-    and e.resolved = true;
+      ) as row_data
+    from public.edges e
+    where e.analysis_id = p_analysis_id
+      and e.organization_id = p_organization_id
+      and e.resolved = true
+    order by e.id asc
+    limit v_max_rows + 1
+  ) page;
+
+  if jsonb_array_length(v_edges) > v_max_rows then
+    return jsonb_build_object('error', 'analysis_exceeds_agent_snapshot_limit');
+  end if;
 
   select coalesce(
     jsonb_agg(
-      jsonb_build_object(
-        'file_id', r.file_id,
-        'method', r.method,
-        'path', r.path
-      )
-      order by r.path asc, r.id asc
+      page.row_data
+      order by page.path asc, page.id asc
     ),
     '[]'::jsonb
   )
   into v_routes
-  from public.routes r
-  where r.analysis_id = p_analysis_id
-    and r.organization_id = p_organization_id;
+  from (
+    select
+      r.path,
+      r.id,
+      jsonb_build_object(
+        'file_id', r.file_id,
+        'method', r.method,
+        'path', r.path
+      ) as row_data
+    from public.routes r
+    where r.analysis_id = p_analysis_id
+      and r.organization_id = p_organization_id
+    order by r.path asc, r.id asc
+    limit v_max_rows + 1
+  ) page;
+
+  if jsonb_array_length(v_routes) > v_max_rows then
+    return jsonb_build_object('error', 'analysis_exceeds_agent_snapshot_limit');
+  end if;
 
   return jsonb_build_object(
     'analysis', v_analysis,
@@ -120,4 +168,5 @@ end;
 $$;
 
 revoke all on function public.get_agent_analysis_snapshot(uuid, text) from public;
-grant execute on function public.get_agent_analysis_snapshot(uuid, text) to anon, authenticated;
+revoke all on function public.get_agent_analysis_snapshot(uuid, text) from anon, authenticated;
+grant execute on function public.get_agent_analysis_snapshot(uuid, text) to service_role;

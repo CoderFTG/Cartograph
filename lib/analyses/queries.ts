@@ -175,7 +175,7 @@ export async function getAnalysisById(
   };
 }
 
-interface RawFileRow {
+export interface RawFileRow {
   id: string;
   path: string;
   folder: string;
@@ -186,22 +186,33 @@ interface RawFileRow {
   fan_out: number;
 }
 
-interface RawFileRoleRow {
+export interface RawFileRoleRow {
   file_id: string;
   role: string;
 }
 
-interface RawEdgeRow {
+export interface RawEdgeRow {
   source_file_id: string;
   target_file_id: string | null;
   kind: EdgeKind;
   resolved: boolean;
 }
 
-interface RawRouteRow {
+export interface RawRouteRow {
   file_id: string;
   method: string;
   path: string;
+}
+
+export interface ParseResultBuildInput {
+  rootDir: string;
+  parsedAt: string;
+  adapter: string;
+  coverage: CoverageReport | null;
+  fileRows: RawFileRow[];
+  roleRows: RawFileRoleRow[];
+  edgeRows: RawEdgeRow[];
+  routeRows: RawRouteRow[];
 }
 
 const EMPTY_COVERAGE: CoverageReport = {
@@ -279,6 +290,76 @@ async function fetchAllAnalysisRows<T>(
 }
 
 /**
+ * Reconstructs a `ParseResult` from raw Postgres rows.
+ */
+export function buildParseResultFromRows(
+  input: ParseResultBuildInput,
+): ParseResult {
+  const roleByFileId = new Map<string, string>();
+  for (const r of input.roleRows) {
+    roleByFileId.set(r.file_id, r.role);
+  }
+
+  const pathByFileId = new Map<string, string>();
+  const folderSet = new Set<string>();
+
+  const files: ParsedFile[] = input.fileRows.map((row) => {
+    pathByFileId.set(row.id, row.path);
+    folderSet.add(row.folder);
+    return {
+      path: row.path,
+      folder: row.folder,
+      extension: row.extension,
+      lineCount: row.line_count,
+      contentHash: row.content_hash,
+      role: roleByFileId.get(row.id) ?? "module",
+      fanIn: row.fan_in,
+      fanOut: row.fan_out,
+    };
+  });
+
+  const edges: ParsedEdge[] = [];
+  for (const row of input.edgeRows) {
+    if (!row.target_file_id) {
+      continue;
+    }
+    const from = pathByFileId.get(row.source_file_id);
+    const to = pathByFileId.get(row.target_file_id);
+    if (!from || !to) {
+      continue;
+    }
+    edges.push({ from, to, kind: row.kind });
+  }
+
+  const routes: ParsedRoute[] = [];
+  for (const row of input.routeRows) {
+    const filePath = pathByFileId.get(row.file_id);
+    if (!filePath) {
+      continue;
+    }
+    routes.push({ method: row.method, path: row.path, filePath });
+  }
+  routes.sort(
+    (a, b) =>
+      a.path.localeCompare(b.path) ||
+      a.method.localeCompare(b.method) ||
+      a.filePath.localeCompare(b.filePath),
+  );
+
+  return {
+    schemaVersion: 1,
+    rootDir: input.rootDir,
+    parsedAt: input.parsedAt,
+    adapter: input.adapter,
+    folders: Array.from(folderSet).sort(),
+    files,
+    edges,
+    routes,
+    coverage: input.coverage ?? EMPTY_COVERAGE,
+  };
+}
+
+/**
  * Reconstructs a `ParseResult` from stored Postgres rows for a completed analysis.
  */
 export async function getAnalysisParseResult(
@@ -330,66 +411,14 @@ export async function getAnalysisParseResult(
     ),
   ]);
 
-  const roleByFileId = new Map<string, string>();
-  for (const r of roleRows) {
-    roleByFileId.set(r.file_id, r.role);
-  }
-
-  const pathByFileId = new Map<string, string>();
-  const folderSet = new Set<string>();
-
-  const files: ParsedFile[] = fileRows.map((row) => {
-    pathByFileId.set(row.id, row.path);
-    folderSet.add(row.folder);
-    return {
-      path: row.path,
-      folder: row.folder,
-      extension: row.extension,
-      lineCount: row.line_count,
-      contentHash: row.content_hash,
-      role: roleByFileId.get(row.id) ?? "module",
-      fanIn: row.fan_in,
-      fanOut: row.fan_out,
-    };
-  });
-
-  const edges: ParsedEdge[] = [];
-  for (const row of edgeRows) {
-    if (!row.target_file_id) {
-      continue;
-    }
-    const from = pathByFileId.get(row.source_file_id);
-    const to = pathByFileId.get(row.target_file_id);
-    if (!from || !to) {
-      continue;
-    }
-    edges.push({ from, to, kind: row.kind });
-  }
-
-  const routes: ParsedRoute[] = [];
-  for (const row of routeRows) {
-    const filePath = pathByFileId.get(row.file_id);
-    if (!filePath) {
-      continue;
-    }
-    routes.push({ method: row.method, path: row.path, filePath });
-  }
-  routes.sort(
-    (a, b) =>
-      a.path.localeCompare(b.path) ||
-      a.method.localeCompare(b.method) ||
-      a.filePath.localeCompare(b.filePath),
-  );
-
-  return {
-    schemaVersion: 1,
+  return buildParseResultFromRows({
     rootDir: analysis.project?.repoUrl ?? "",
     parsedAt: analysis.completedAt ?? analysis.createdAt,
     adapter: analysis.adapter ?? "fallback",
-    folders: Array.from(folderSet).sort(),
-    files,
-    edges,
-    routes,
-    coverage: analysis.coverage ?? EMPTY_COVERAGE,
-  };
+    coverage: analysis.coverage,
+    fileRows,
+    roleRows,
+    edgeRows,
+    routeRows,
+  });
 }

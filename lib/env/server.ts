@@ -26,6 +26,9 @@ export const serverEnv = {
   LANGSMITH_API_KEY: optionalServerEnv(process.env.LANGSMITH_API_KEY),
   LANGSMITH_PROJECT:
     optionalServerEnv(process.env.LANGSMITH_PROJECT) ?? "cartograph",
+  AGENT_SERVER_URL: (
+    optionalServerEnv(process.env.AGENT_SERVER_URL) ?? "http://localhost:2024"
+  ).replace(/\/+$/, ""),
 } as const;
 
 export function validateServerEnv(): void {

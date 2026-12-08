@@ -1,0 +1,17 @@
+{
+  "name": "cartograph",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "mda dev || set MDA_LOCAL_DEV=1&& cd .mda/dev && npx @langchain/langgraph-cli dev --no-browser --port 2024"
+  },
+  "description": "A Managed Deep Agent project.",
+  "dependencies": {
+    "@langchain/google": "^0.2.18",
+    "managed-deepagents": "0.10.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.1.1"
+  }
+}

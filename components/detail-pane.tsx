@@ -16,6 +16,7 @@ import {
   type WalkDirection,
 } from "@/lib/graph/walk";
 import type { ParsedRoute } from "@/lib/parser/types";
+import { AskPanel } from "./ask-panel";
 import { ExplanationRenderer } from "./explanation-renderer";
 import {
   getExplainKey,
@@ -359,7 +360,51 @@ function ExplanationPanel({
   );
 }
 
+type PaneMode = "overview" | "ask";
+
+function PaneModeTabs({
+  mode,
+  onChange,
+}: {
+  mode: PaneMode;
+  onChange: (mode: PaneMode) => void;
+}) {
+  const modes: Array<{ id: PaneMode; label: string }> = [
+    { id: "overview", label: "Overview" },
+    { id: "ask", label: "Ask" },
+  ];
+
+  return (
+    <div
+      role="tablist"
+      aria-label="Inspector mode"
+      className="flex items-center gap-3 px-3 border-b border-border shrink-0 bg-surface"
+    >
+      {modes.map((tab) => {
+        const isActive = mode === tab.id;
+        return (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={isActive}
+            onClick={() => onChange(tab.id)}
+            className={`h-8 px-1 text-xs border-b-2 cursor-pointer transition-colors ${
+              isActive
+                ? "border-accent text-text font-medium"
+                : "border-transparent text-text-muted hover:text-text"
+            }`}
+          >
+            {tab.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export function DetailPane() {
+  const [paneMode, setPaneMode] = useState<PaneMode>("overview");
   const [folderFilePage, setFolderFilePage] = useState({
     nodeId: "",
     page: 0,
@@ -431,7 +476,8 @@ export function DetailPane() {
     return node ? computeFolderDetail(node, parseResult.adapter) : null;
   }, [selection, nodesById, parseResult.adapter]);
 
-  if (!selection) {
+  const overviewContent = (() => {
+    if (!selection) {
     const topDependedOn = repoSummary.mostDependedOn.slice(
       0,
       RESTING_LIST_LIMIT,
@@ -1172,5 +1218,26 @@ export function DetailPane() {
     );
   }
 
-  return null;
+    return null;
+  })();
+
+  return (
+    <div className="flex flex-col h-full min-h-0">
+      <PaneModeTabs mode={paneMode} onChange={setPaneMode} />
+      <div
+        className={
+          paneMode === "ask" ? "flex-1 flex flex-col min-h-0" : "hidden"
+        }
+      >
+        <AskPanel />
+      </div>
+      <div
+        className={
+          paneMode === "overview" ? "flex-1 overflow-y-auto min-h-0" : "hidden"
+        }
+      >
+        {overviewContent}
+      </div>
+    </div>
+  );
 }
